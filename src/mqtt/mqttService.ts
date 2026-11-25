@@ -26,6 +26,8 @@ const TOPIC_COMMAND = 'cua_hang_IOT/gate/command';
 class MqttService {
   private client: Paho.Client | null = null;
   private isConnected = false;
+  private activeHost = '';
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onDhtCallback?: (data: MqttDhtData) => void;
   private onRfidCallback?: (data: MqttRfidData) => void;
@@ -71,6 +73,10 @@ class MqttService {
   }
 
   private setupClient(host: string) {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.client) {
       try {
         if (this.client.isConnected()) {
@@ -79,6 +85,7 @@ class MqttService {
       } catch (_) {}
     }
 
+    this.activeHost = host;
     const clientId = 'SmartStore_App_' + Math.random().toString(16).substring(2, 8);
     this.client = new Paho.Client(host, BROKER_PORT, WS_PATH, clientId);
 
@@ -86,8 +93,7 @@ class MqttService {
       console.log('[MQTT] Mất kết nối:', responseObject.errorMessage);
       this.isConnected = false;
       this.onConnectionChange?.(false);
-      // Tự động thử kết nối lại sau 4s
-      setTimeout(() => this.connect(), 4000);
+      this.scheduleReconnect(4000);
     };
 
     this.client.onMessageArrived = (message) => {
@@ -144,17 +150,23 @@ class MqttService {
         console.log('[MQTT] Kết nối thất bại:', err.errorMessage);
         this.isConnected = false;
         this.onConnectionChange?.(false);
-        // Thử refresh lại IP từ Firebase sau 5s
-        setTimeout(async () => {
-          const newHost = await this.fetchBrokerHost();
-          if (newHost !== CURRENT_BROKER_HOST || !this.client) {
-            this.setupClient(newHost);
-          } else {
-            this.connect();
-          }
-        }, 5000);
+        this.scheduleReconnect(5000);
       },
     });
+  }
+
+  private scheduleReconnect(delayMs: number) {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      const newHost = await this.fetchBrokerHost();
+      if (newHost !== this.activeHost || !this.client) {
+        this.setupClient(newHost);
+        this.connect();
+      } else {
+        this.connect();
+      }
+    }, delayMs);
   }
 
   // Gửi lệnh điều khiển cổng xuống ESP32

@@ -92,6 +92,16 @@ async function startBroker() {
     syncIpToFirebase(localIp);
   });
 
+  // Tự động kiểm tra nếu máy đổi Wi-Fi / IP thì cập nhật ngay lên Firebase
+  let lastSyncedIp = localIp;
+  setInterval(() => {
+    const currentIp = getLocalIp();
+    if (currentIp !== lastSyncedIp && currentIp !== '127.0.0.1') {
+      lastSyncedIp = currentIp;
+      syncIpToFirebase(currentIp);
+    }
+  }, 10000);
+
   // ==============================================================================
   // 1. TÍNH NĂNG BẢO MẬT: XÁC THỰC NGƯỜI DÙNG (AUTHENTICATION)
   // ==============================================================================

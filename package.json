@@ -27,10 +27,13 @@
   },
   "scripts": {
     "start": "expo start --tunnel ngrok --port 8081",
-    "broker": "node broker.js",
+    "broker": "node backend/broker.js",
     "web": "expo start --web --port 8082",
     "android": "expo start --android",
-    "ios": "expo start --ios"
+    "ios": "expo start --ios",
+    "esp:build": "pio run",
+    "esp:upload": "pio run -t upload",
+    "esp:monitor": "pio device monitor"
   },
   "private": true
 }

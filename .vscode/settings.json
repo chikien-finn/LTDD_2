@@ -1,0 +1,9 @@
+{
+  "files.exclude": {
+    "**/.git": true,
+    "**/.expo": true,
+    "**/.pio": true,
+    "**/~$*": true,
+    "HUONG_DAN_THIET_LAP_VA_VAN_HANH.docx": true
+  }
+}

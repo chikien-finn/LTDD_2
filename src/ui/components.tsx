@@ -4,13 +4,13 @@ import {
   Pressable,
   PressableProps,
   StyleProp,
-  StyleSheet,
   Text,
   View,
   ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, RADIUS, shadow } from './theme';
+import { COLORS } from '../styles/theme';
+import { uiStyles as styles } from '../styles/ui_style';
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -55,7 +55,7 @@ export function ScalePress({
         animateTo(1);
         onPressOut?.(e);
       }}
-      style={[style, { transform: [{ scale }] }, disabled ? { opacity: 0.55 } : null]}
+      style={[style, { transform: [{ scale }] }, disabled && styles.disabledOpacity]}
     >
       {children}
     </AnimatedPressable>
@@ -140,10 +140,10 @@ export function EmptyState({
 export type ToastType = 'success' | 'error' | 'info';
 export type ToastData = { id: number; type: ToastType; title: string; message?: string };
 
-const TOAST_CFG: Record<ToastType, { icon: IconName; color: string; soft: string }> = {
-  success: { icon: 'checkmark-circle', color: COLORS.sage, soft: COLORS.sageSoft },
-  error: { icon: 'alert-circle', color: COLORS.rose, soft: COLORS.roseSoft },
-  info: { icon: 'information-circle', color: COLORS.bronze, soft: COLORS.amberSoft },
+const TOAST_CFG: Record<ToastType, { icon: IconName; color: string; iconStyle: object }> = {
+  success: { icon: 'checkmark-circle', color: COLORS.sage, iconStyle: styles.toastIconSuccess },
+  error: { icon: 'alert-circle', color: COLORS.rose, iconStyle: styles.toastIconAlert },
+  info: { icon: 'information-circle', color: COLORS.bronze, iconStyle: styles.toastIconInfo },
 };
 
 export function Toast({
@@ -183,10 +183,10 @@ export function Toast({
       pointerEvents="none"
       style={[styles.toast, { top, opacity, transform: [{ translateY }] }]}
     >
-      <View style={[styles.toastIcon, { backgroundColor: cfg.soft }]}>
+      <View style={[styles.toastIcon, cfg.iconStyle]}>
         <Ionicons name={cfg.icon} size={22} color={cfg.color} />
       </View>
-      <View style={{ flex: 1 }}>
+      <View style={styles.flex1}>
         <Text style={styles.toastTitle} numberOfLines={1}>
           {toast.title}
         </Text>
@@ -199,92 +199,3 @@ export function Toast({
     </Animated.View>
   );
 }
-
-const styles = StyleSheet.create({
-  track: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.sand,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-
-  empty: {
-    alignItems: 'center',
-    paddingVertical: 34,
-    paddingHorizontal: 24,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-  },
-  emptyRing: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: COLORS.surfaceWarm,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
-  },
-  emptyIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: COLORS.sand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.ink,
-    marginBottom: 6,
-  },
-  emptyDesc: {
-    fontSize: 13,
-    color: COLORS.inkSoft,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-
-  toast: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    zIndex: 100,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    ...shadow(3),
-  },
-  toastIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toastTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.ink,
-  },
-  toastMsg: {
-    fontSize: 12,
-    color: COLORS.inkSoft,
-    marginTop: 2,
-    lineHeight: 17,
-  },
-});

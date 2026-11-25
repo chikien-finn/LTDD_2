@@ -146,11 +146,16 @@ export const updateProductPayment = async (productId: string, isPaid: boolean): 
     const productKey = `prod_${productId}`;
     
     // 1. Gửi HTTP PATCH trực tiếp tới Firebase REST API (siêu tin cậy)
-    await fetch(`${RTDB_URL}/products/${productKey}.json`, {
+    const res = await fetch(`${RTDB_URL}/products/${productKey}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isPaid }),
     });
+
+    if (!res.ok) {
+      console.error('Firebase PATCH lỗi HTTP:', res.status);
+      return false;
+    }
 
     // 2. Đồng thời update qua Firebase SDK nếu có
     if (isFirebaseConfigured()) {
@@ -290,6 +295,82 @@ export const subscribeLogs = (onData: (logs: ScanLog[]) => void) => {
   });
 
   return () => off(logsRef, 'value', unsubscribe);
+};
+
+export interface LogPageResult {
+  logs: ScanLog[];
+  totalPages: number;
+  totalLogs: number;
+  currentPage: number;
+}
+
+/**
+ * Tải dữ liệu nhật ký quét an ninh theo phân trang (mỗi trang mặc định 10 logs)
+ * CHỈ tải đúng 10 logs của trang đang xem, không tải toàn bộ dữ liệu database.
+ */
+export const fetchLogPage = async (page: number = 1, pageSize: number = 10): Promise<LogPageResult> => {
+  try {
+    // 1. Lấy danh sách keys siêu nhẹ với shallow=true (chỉ lấy danh sách ID, không tải payload dữ liệu)
+    const shallowRes = await fetch(`${RTDB_URL}/logs.json?shallow=true`);
+    const shallowData = await shallowRes.json();
+    if (!shallowData || typeof shallowData !== 'object') {
+      return { logs: [], totalPages: 1, totalLogs: 0, currentPage: 1 };
+    }
+
+    const keys = Object.keys(shallowData).sort();
+    const totalLogs = keys.length;
+    if (totalLogs === 0) {
+      return { logs: [], totalPages: 1, totalLogs: 0, currentPage: 1 };
+    }
+
+    const totalPages = Math.max(1, Math.ceil(totalLogs / pageSize));
+    const currentPage = Math.min(Math.max(1, page), totalPages);
+
+    // Tính toán khoảng keys của trang hiện tại (Trang 1 là các log mới nhất nằm ở cuối danh sách keys)
+    const startIndex = Math.max(0, totalLogs - currentPage * pageSize);
+    const endIndex = totalLogs - (currentPage - 1) * pageSize;
+    const pageKeys = keys.slice(startIndex, endIndex);
+
+    if (pageKeys.length === 0) {
+      return { logs: [], totalPages, totalLogs, currentPage };
+    }
+
+    // 2. Chỉ tải đúng dữ liệu của 10 logs thuộc trang này
+    const startKey = pageKeys[0];
+    const endKey = pageKeys[pageKeys.length - 1];
+    const queryUrl = `${RTDB_URL}/logs.json?orderBy="%24key"&startAt=${encodeURIComponent(JSON.stringify(startKey))}&endAt=${encodeURIComponent(JSON.stringify(endKey))}`;
+
+    const itemsRes = await fetch(queryUrl);
+    const items = await itemsRes.json();
+
+    // Sắp xếp log mới nhất lên đầu trang
+    const logs: ScanLog[] = pageKeys.reverse().map((k) => ({
+      id: k,
+      productName: items?.[k]?.productName || 'Không rõ',
+      tagUid: items?.[k]?.tagUid || '',
+      status: items?.[k]?.status || 'PASS',
+      message: items?.[k]?.message || '',
+      time: items?.[k]?.time || '',
+    }));
+
+    return { logs, totalPages, totalLogs, currentPage };
+  } catch (error) {
+    console.error('Lỗi fetchLogPage:', error);
+    return { logs: [], totalPages: 1, totalLogs: 0, currentPage: page };
+  }
+};
+
+/**
+ * Xóa toàn bộ nhật ký quét trên Firebase
+ */
+export const clearFirebaseLogs = async (): Promise<boolean> => {
+  try {
+    await fetch(`${RTDB_URL}/logs.json`, { method: 'DELETE' });
+    return true;
+  } catch (error) {
+    console.error('Lỗi clearFirebaseLogs:', error);
+    return false;
+  }
 };
 
 /**

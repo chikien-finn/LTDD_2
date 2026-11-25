@@ -51,7 +51,11 @@ export const RADIUS = {
   pill: 999,
 };
 
-export const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
+export const FONTS = {
+  mono: Platform.select({ ios: 'Menlo', default: 'monospace' }) || 'monospace',
+};
+
+export const MONO = FONTS.mono;
 
 export const shadow = (level: 1 | 2 | 3): ViewStyle => {
   const map = {

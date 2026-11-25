@@ -13,6 +13,7 @@
  * ==============================================================================
  */
 
+#include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -24,6 +25,8 @@
 #include <Adafruit_SSD1306.h>
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
+#include <IRrecv.h>
+#include <IRutils.h>
 #include "DHT.h"
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
@@ -76,6 +79,11 @@ DHT dht(DHTPIN, DHTTYPE);
 #define SERVO_CLOSE_ANGLE   0
 Servo gateServo;
 
+// Cảm biến thu hồng ngoại (IR Receiver Remote) - GPIO 35 (Input Only)
+const uint16_t IR_RECV_PIN = 35;
+IRrecv irrecv(IR_RECV_PIN);
+decode_results irResults;
+
 // ---------------------- BIEN HE THONG ----------------------
 int currentServoPos = 0;
 bool isGateOpen = false;      // Trang thai barrier: true = Mo, false = Dong
@@ -84,7 +92,7 @@ unsigned long lastHeartbeat = 0;
 unsigned long lastDhtTime = 0;
 unsigned long lastWifiRetry = 0;
 unsigned long lastMqttRetry = 0;
-const unsigned long DHT_INTERVAL = 15000;
+const unsigned long DHT_INTERVAL = 2000;
 String lastScannedUid = "";
 unsigned long lastScanTime = 0;
 
@@ -108,6 +116,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length);
 void rotateServoSmooth(int targetAngle);
 void openBarrierGate();
 void closeBarrierGate();
+void handleRemoteCommand(uint64_t rawCode, String hexCode);
 
 // ==============================================================================
 // SETUP: KHOI TAO HE THONG
@@ -141,13 +150,15 @@ void setup() {
   // 3. RFID
   SPI.begin(18, 19, 23, 5);
   rfc.PCD_Init();
-  rfc.PCD_SetAntennaGain(rfc.RxGain_max); // Tối đa độ nhạy ăng-ten để bắt thẻ tốt nhất
+  rfc.PCD_AntennaOn();
+  rfc.PCD_SetAntennaGain(rfc.RxGain_max);
   byte v = rfc.PCD_ReadRegister(rfc.VersionReg);
+  byte tx = rfc.PCD_ReadRegister(rfc.TxControlReg);
   if (v == 0x00 || v == 0xFF) {
     Serial.println("[TEST 3/6] RFID RC522: LOI! KHONG TIM THAY CHIP (0x00 / 0xFF)!");
     Serial.println("         -> Kiem tra: Day MISO (19), MOSI (23), SCK (18), SDA (5), RST (4) hoac nguon 3.3V!");
   } else {
-    Serial.printf("[TEST 3/6] RFID RC522: OK! Chip Version: 0x%02X (San sang doc the)\n", v);
+    Serial.printf("[TEST 3/6] RFID RC522: OK! Chip Version: 0x%02X | TxControl: 0x%02X (San sang doc the)\n", v, tx);
   }
 
   // 4. DHT
@@ -163,13 +174,17 @@ void setup() {
   gateServo.write(SERVO_CLOSE_ANGLE);
   delay(200);
   gateServo.detach(); // Ngắt xung giữ ngay để chống sụt nguồn gây Brownout!
-  Serial.println("[TEST 5/6] Servo Barrier: SAN SANG (GPIO 25)");
+  Serial.println("[TEST 5/7] Servo Barrier: SAN SANG (GPIO 25)");
 
-  // 6. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS gan sau khi ket noi WiFi)
+  // 6. Mat thu hong ngoai IR Remote (GPIO 35)
+  irrecv.enableIRIn();
+  Serial.println("[TEST 6/7] Mat thu hong ngoai IR Remote: SAN SANG (GPIO 35)");
+
+  // 7. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS gan sau khi ket noi WiFi)
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(512);
 
-  // 7. Kết nối WiFi & Khoi dong mDNS de do tim IP Broker
+  // 8. Kết nối WiFi & Khoi dong mDNS de do tim IP Broker
   connectToWiFi();
 
   delay(1500);
@@ -218,10 +233,39 @@ void closeBarrierGate() {
   gateServo.write(SERVO_CLOSE_ANGLE);
   currentServoPos = SERVO_CLOSE_ANGLE;
   isGateOpen = false;
-  delay(500); // Đợi servo quay hoàn tất về 0 độ
+  delay(200); // 200ms để servo quay về 0 độ, không làm đơ hệ thống
   gateServo.detach(); // Ngắt xung để motor không ghì gây sụt áp
   if (mqttClient.connected()) {
     mqttClient.publish(topic_gate, "CLOSED");
+  }
+}
+
+// ==============================================================================
+// XỬ LÝ LỆNH TỪ REMOTE HỒNG NGOẠI (IR REMOTE - GPIO 35)
+// ==============================================================================
+void handleRemoteCommand(uint64_t rawCode, String hexCode) {
+  // Chống dội phím nhanh: 400ms (cho phép bấm ăn ngay, không phải đợi lâu)
+  static unsigned long lastRemoteActionTime = 0;
+  if (millis() - lastRemoteActionTime < 400) return;
+  lastRemoteActionTime = millis();
+
+  Serial.println("\n--------------------------------------------------");
+  Serial.printf("[IR REMOTE] Bấm Remote! Mã: 0x%s\n", hexCode.c_str());
+
+  // Kêu bíp nhẹ xác nhận ngay lập tức
+  soundBuzzerPass();
+
+  // Đảo trạng thái: Đang đóng thì MỞ, đang mở thì ĐÓNG (không dùng delay làm đứng chip)
+  if (!isGateOpen) {
+    Serial.println("[IR REMOTE] -> MỞ CỔNG BARRIER");
+    isGateLocked = false;
+    openBarrierGate();
+    showOledMessage("REMOTE DIEU KHIEN", "MO CONG BARRIER", "Xin moi qua...", "");
+  } else {
+    Serial.println("[IR REMOTE] -> ĐÓNG CỔNG BARRIER");
+    closeBarrierGate();
+    isGateLocked = false;
+    showOledMessage("REMOTE DIEU KHIEN", "DONG CONG BARRIER", "Da dong cua", "");
   }
 }
 
@@ -400,7 +444,7 @@ void loop() {
     );
   }
 
-  // Doc cam bien DHT dinh ky (15s)
+  // Doc cam bien DHT22 dinh ky (2s mot lan theo dung datasheet)
   if (millis() - lastDhtTime > DHT_INTERVAL) {
     lastDhtTime = millis();
     float t = dht.readTemperature();
@@ -409,10 +453,32 @@ void loop() {
     if (!isnan(t) && !isnan(h)) {
       Serial.printf("[DHT] Temp: %.1f C | Hum: %.1f %%\n", t, h);
       if (WiFi.status() == WL_CONNECTED) {
-        sendDhtToFirebase(t, h);
-        sendDhtToMqtt(t, h); // Ban len MQTTX
+        // 1. Ban ngay len MQTT (sieu nhanh, 1ms, App nhan realtime moi 2 giay)
+        sendDhtToMqtt(t, h);
+
+        // 2. Cap nhat len Firebase (khi co thay doi hoac toi thieu moi 10s de khong lam nghen mang ESP32)
+        static float lastFirebaseTemp = -999.0;
+        static float lastFirebaseHum = -999.0;
+        static unsigned long lastFirebaseDhtTime = 0;
+        if (abs(t - lastFirebaseTemp) >= 0.2 || abs(h - lastFirebaseHum) >= 0.5 || millis() - lastFirebaseDhtTime > 10000) {
+          lastFirebaseTemp = t;
+          lastFirebaseHum = h;
+          lastFirebaseDhtTime = millis();
+          sendDhtToFirebase(t, h);
+        }
       }
     }
+  }
+
+  // Doc tin hieu tu Remote hong ngoai (GPIO 35)
+  if (irrecv.decode(&irResults)) {
+    // Chặn hoàn toàn nhiễu ánh sáng phòng/bóng đèn (chỉ nhận khi có giao thức remote thật)
+    if (irResults.decode_type != UNKNOWN && irResults.bits >= 12 && irResults.value != 0 && irResults.value != 0xFFFFFFFFFFFFFFFF) {
+      String hexCode = uint64ToString(irResults.value, HEX);
+      hexCode.toUpperCase();
+      handleRemoteCommand(irResults.value, hexCode);
+    }
+    irrecv.resume(); // Tiep tuc nhan tin hieu tiep theo
   }
 
   // Kiem tra the RFID
@@ -468,8 +534,11 @@ void handleCardScanned(String uid) {
 
   if (httpCode == HTTP_CODE_OK) {
     String payload = https.getString();
-    DynamicJsonDocument doc(2048);
-    deserializeJson(doc, payload);
+    DynamicJsonDocument doc(8192);
+    DeserializationError jsonErr = deserializeJson(doc, payload);
+    if (jsonErr) {
+      Serial.println(" -> Loi parse JSON Firebase: " + String(jsonErr.c_str()));
+    }
 
     bool found = false;
     JsonObject obj = doc.as<JsonObject>();
@@ -487,45 +556,43 @@ void handleCardScanned(String uid) {
         Serial.println(" -> Tim thay: " + prodName + " | Thanh toan: " + (isPaid ? "DA THANH TOAN" : "CHUA THANH TOAN"));
 
         if (isPaid) {
-          if (isGateLocked) {
-            Serial.println(" -> CONG DANG KHOA AN NINH! Cho lenh tu App de mo lai!");
-            showOledMessage("CONG DANG KHOA", "Cho lenh tu App", "UID: " + uid, "Chua mo duoc");
-            soundBuzzerAlert();
-          } else if (isGateOpen) {
+          // Đã thanh toán -> tự mở khóa an ninh (nếu trước đó bị khóa) và cho qua
+          isGateLocked = false;
+          if (isGateOpen) {
             Serial.println(" -> Cua da mo san: Keu tieng bip xac nhan, KHONG xoay lai servo!");
+            sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
             showOledMessage("DA THANH TOAN", prodName, "CUA DA MO SAN", "XIN MOI QUA!");
             soundBuzzerPass();
             // KHÔNG xoay servo lại
 
             sendLogToFirebase(prodName, uid, "PASS", "DA THANH TOAN (CUA DANG MO)");
             updateGateStatus("ONLINE", "Hop le: " + prodName + " (Cua dang mo)", uid);
-            sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
           } else {
             Serial.println(" -> Cua dang dong: Mo cong 3s cho khach qua roi tu dong!");
+            sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
             showOledMessage("DA THANH TOAN", prodName, "XIN CAM ON!", "MO CONG BARRIER");
             soundBuzzerPass();
             openBarrierGate();
 
             sendLogToFirebase(prodName, uid, "PASS", "DA THANH TOAN");
             updateGateStatus("ONLINE", "Hop le: " + prodName, uid);
-            sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
 
             delay(3000);
             closeBarrierGate();
             showOledDefault();
           }
         } else {
-          // CHƯA THANH TOÁN -> ĐÓNG CỬA VÀ KHÓA, CHỜ LỆNH TỪ APP!
+          // CHƯA THANH TOÁN -> ĐÓNG CỬA, BẮN MQTT NGAY LẬP TỨC VỀ APP RỒI MỚI HÚ CÒI & GHI FIREBASE!
           Serial.println(" -> CANH BAO: CHUA THANH TOAN! DONG CUA VA KHOA CONG, CHO LENH TU APP!");
           closeBarrierGate();
           isGateLocked = true; // KHÓA CỔNG
+          sendRfidToMqtt(uid, prodName, "ALERT", "CANH BAO: CHUA THANH TOAN! KHOA CONG");
 
           showOledMessage("! CANH BAO !", prodName, "CHUA THANH TOAN!", "DA KHOA CONG!");
           soundBuzzerAlert();
 
           sendLogToFirebase(prodName, uid, "ALERT", "CANH BAO: CHUA THANH TOAN! DA KHOA CONG");
           updateGateStatus("ONLINE", "BAO DONG: " + prodName + " (KHOA CONG)", uid);
-          sendRfidToMqtt(uid, prodName, "ALERT", "CANH BAO: CHUA THANH TOAN! KHOA CONG");
         }
         break;
       }
@@ -535,12 +602,13 @@ void handleCardScanned(String uid) {
       Serial.println(" -> THE LA CHUA DANG KY! DONG CUA VA KHOA CONG, CHO LENH TU APP!");
       closeBarrierGate();
       isGateLocked = true; // KHÓA CỔNG
+      sendRfidToMqtt(uid, "The la", "UNKNOWN", "THE CHUA DANG KY - KHOA CONG");
+
       showOledMessage("THE CHUA DANG KY", "UID: " + uid, "Chua gan do", "DA KHOA CONG!");
       soundBuzzerUnknown();
 
       sendLogToFirebase("The la", uid, "ALERT", "The chua dang ky! DA KHOA CONG");
       updateGateStatus("ONLINE", "The la: " + uid + " (KHOA CONG)", uid);
-      sendRfidToMqtt(uid, "The la", "UNKNOWN", "THE CHUA DANG KY - KHOA CONG");
     }
   } else {
     showOledMessage("LOI KET NOI", "HTTP Code: " + String(httpCode), "Thu lai sau", "");
