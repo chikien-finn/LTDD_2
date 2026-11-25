@@ -138,7 +138,13 @@ export function EmptyState({
 /* Toast – thông báo nổi thay cho Alert                                */
 /* ------------------------------------------------------------------ */
 export type ToastType = 'success' | 'error' | 'info';
-export type ToastData = { id: number; type: ToastType; title: string; message?: string };
+export type ToastData = {
+  id: number;
+  type: ToastType;
+  title: string;
+  message?: string;
+  onPress?: () => void;
+};
 
 const TOAST_CFG: Record<ToastType, { icon: IconName; color: string; iconStyle: object }> = {
   success: { icon: 'checkmark-circle', color: COLORS.sage, iconStyle: styles.toastIconSuccess },
@@ -179,8 +185,16 @@ export function Toast({
   const opacity = anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
 
   return (
-    <Animated.View
-      pointerEvents="none"
+    <AnimatedPressable
+      pointerEvents={toast.onPress ? 'auto' : 'none'}
+      onPress={
+        toast.onPress
+          ? () => {
+              toast.onPress?.();
+              onHide();
+            }
+          : undefined
+      }
       style={[styles.toast, { top, opacity, transform: [{ translateY }] }]}
     >
       <View style={[styles.toastIcon, cfg.iconStyle]}>
@@ -196,6 +210,9 @@ export function Toast({
           </Text>
         ) : null}
       </View>
-    </Animated.View>
+      {toast.onPress ? (
+        <Ionicons name="chevron-forward" size={16} color={COLORS.inkMuted} />
+      ) : null}
+    </AnimatedPressable>
   );
 }

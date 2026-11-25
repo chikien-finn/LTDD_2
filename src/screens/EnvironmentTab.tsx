@@ -14,6 +14,8 @@ type EnvironmentTabProps = {
   humStatus: string;
   lastUpdated: string;
   isMqttConnected: boolean;
+  isCloudConnected: boolean;
+  isEspOnline: boolean;
 };
 
 export function EnvironmentTab({
@@ -23,6 +25,8 @@ export function EnvironmentTab({
   humStatus,
   lastUpdated,
   isMqttConnected,
+  isCloudConnected,
+  isEspOnline,
 }: EnvironmentTabProps) {
   const isTempGood = temp >= 18 && temp <= 30;
   const isHumGood = hum >= 40 && hum <= 75;
@@ -40,6 +44,37 @@ export function EnvironmentTab({
         title="Môi trường Kho hàng"
         subtitle="Dữ liệu cảm biến DHT22 thời gian thực từ ESP32"
       />
+
+      {/* Thanh trạng thái kết nối nhỏ gọn */}
+      <View style={styles.envSysBar}>
+        <View style={styles.envSysChip}>
+          <View style={isMqttConnected ? styles.envSysDotOn : styles.envSysDotOff} />
+          <Text style={styles.envSysText} numberOfLines={1}>
+            Server:{' '}
+            <Text style={isMqttConnected ? styles.envSysStatusOn : styles.envSysStatusOff}>
+              {isMqttConnected ? 'Online' : 'Offline'}
+            </Text>
+          </Text>
+        </View>
+        <View style={styles.envSysChip}>
+          <View style={isCloudConnected ? styles.envSysDotOn : styles.envSysDotOff} />
+          <Text style={styles.envSysText} numberOfLines={1}>
+            Cloud:{' '}
+            <Text style={isCloudConnected ? styles.envSysStatusOn : styles.envSysStatusOff}>
+              {isCloudConnected ? 'Online' : 'Offline'}
+            </Text>
+          </Text>
+        </View>
+        <View style={styles.envSysChip}>
+          <View style={isEspOnline ? styles.envSysDotOn : styles.envSysDotOff} />
+          <Text style={styles.envSysText} numberOfLines={1}>
+            ESP32:{' '}
+            <Text style={isEspOnline ? styles.envSysStatusOn : styles.envSysStatusOff}>
+              {isEspOnline ? 'Online' : 'Offline'}
+            </Text>
+          </Text>
+        </View>
+      </View>
 
       {/* Hero card Tổng quan môi trường */}
       <LinearGradient

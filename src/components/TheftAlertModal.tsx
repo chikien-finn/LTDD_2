@@ -18,11 +18,11 @@ export type TheftAlertData = {
 
 type TheftAlertModalProps = {
   alert: TheftAlertData;
-  onPayNow: () => void;
+  onPayNow?: () => void;
   onDismiss: () => void;
 };
 
-export function TheftAlertModal({ alert, onPayNow, onDismiss }: TheftAlertModalProps) {
+export function TheftAlertModal({ alert, onDismiss }: TheftAlertModalProps) {
   return (
     <Modal
       visible={Boolean(alert?.visible)}
@@ -43,13 +43,13 @@ export function TheftAlertModal({ alert, onPayNow, onDismiss }: TheftAlertModalP
             <View style={styles.theftIconCircle}>
               <Ionicons name="warning" size={34} color="#FFFFFF" />
             </View>
-            <Text style={styles.theftTitle}>CẢNH BÁO VI PHẠM AN NINH</Text>
+            <Text style={styles.theftTitle}>CẢNH BÁO TRỘM!</Text>
             <Text style={styles.theftSubtitle}>
-              Phát hiện hàng chưa thanh toán đi qua cổng kiểm soát!
+              Báo động: Phát hiện hàng chưa thanh toán đi qua cổng
             </Text>
           </LinearGradient>
 
-          {/* Chi tiết sản phẩm bị trộm */}
+          {/* Chi tiết ngắn gọn sản phẩm */}
           <View style={styles.theftBody}>
             <View style={styles.theftInfoBox}>
               <View style={styles.theftInfoHead}>
@@ -76,54 +76,28 @@ export function TheftAlertModal({ alert, onPayNow, onDismiss }: TheftAlertModalP
 
               <View style={styles.theftStatusBadge}>
                 <View style={styles.theftStatusDot} />
-                <Text style={styles.theftStatusBadgeText}>CHƯA THANH TOÁN (UNPAID)</Text>
+                <Text style={styles.theftStatusBadgeText}>CHƯA THANH TOÁN</Text>
               </View>
             </View>
 
-            {/* Tình trạng các cơ chế bảo vệ */}
-            <View style={styles.theftSecurityBox}>
-              <View style={styles.theftSecurityRow}>
-                <Ionicons name="volume-high" size={16} color={COLORS.rose} />
-                <Text style={styles.theftSecurityText}>
-                  Còi Buzzer tại cổng: <Text style={styles.theftSecurityAlert}>ĐANG BÁO ĐỘNG</Text>
-                </Text>
-              </View>
-              <View style={styles.theftSecurityRow}>
-                <Ionicons name="lock-closed" size={16} color={COLORS.rose} />
-                <Text style={styles.theftSecurityText}>
-                  Cổng Barrier: <Text style={styles.theftSecurityAlert}>TỰ ĐỘNG KHÓA CHẶT</Text>
-                </Text>
-              </View>
-              <View style={styles.theftSecurityRow}>
-                <Ionicons name="shield-checkmark" size={16} color={COLORS.inkSoft} />
-                <Text style={styles.theftSecurityText}>
-                  Nhật ký an ninh: <Text style={styles.theftSecurityStrong}>ĐÃ GHI LẠI VÀO HỆ THỐNG</Text>
-                </Text>
-              </View>
-            </View>
-
-            {/* Các nút bấm thao tác */}
+            {/* Nút tắt cảnh báo */}
             <View style={styles.theftActionCol}>
-              <ScalePress style={styles.theftPayBtnWrap} onPress={onPayNow}>
+              <ScalePress
+                style={styles.theftPayBtnWrap}
+                onPress={() => {
+                  haptic.light();
+                  onDismiss();
+                }}
+              >
                 <LinearGradient
                   colors={['#DC2626', '#B91C1C']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.theftPayBtn}
                 >
-                  <Ionicons name="card-outline" size={18} color="#FFFFFF" />
-                  <Text style={styles.theftPayBtnText}>Thanh toán ngay món này</Text>
+                  <Ionicons name="close-circle-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.theftPayBtnText}>Đóng cảnh báo</Text>
                 </LinearGradient>
-              </ScalePress>
-
-              <ScalePress
-                style={styles.theftDismissBtn}
-                onPress={() => {
-                  haptic.light();
-                  onDismiss();
-                }}
-              >
-                <Text style={styles.theftDismissBtnText}>Đã kiểm tra / Tắt cảnh báo</Text>
               </ScalePress>
             </View>
           </View>

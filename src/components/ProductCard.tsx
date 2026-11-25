@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TextInput, Pressable } from 'react-native';
+import { View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Product } from '../firebase/databaseService';
 import { COLORS } from '../styles/theme';
@@ -10,12 +10,7 @@ import { getCategoryIcon, formatCurrency } from '../utils/helpers';
 export type ProductCardProps = {
   item: Product;
   mode: 'unpaid' | 'paid';
-  isEditing: boolean;
-  tempUid: string;
-  onChangeTempUid: (v: string) => void;
-  onStartEdit: () => void;
-  onCancelEdit: () => void;
-  onSaveUid: () => void;
+  onEdit: () => void;
   onPrimary: () => void;
   onSecondary: () => void;
   onDelete: () => void;
@@ -24,12 +19,7 @@ export type ProductCardProps = {
 export function ProductCard({
   item,
   mode,
-  isEditing,
-  tempUid,
-  onChangeTempUid,
-  onStartEdit,
-  onCancelEdit,
-  onSaveUid,
+  onEdit,
   onPrimary,
   onSecondary,
   onDelete,
@@ -54,70 +44,49 @@ export function ProductCard({
           <Text style={styles.cardCategory} numberOfLines={1}>
             {item.category}
           </Text>
-          <View style={styles.cardPriceRow}>
-            <Text style={styles.cardPrice}>{formatCurrency(item.price)}</Text>
-            <View
-              style={[
-                styles.pill,
-                isPaid ? styles.pillPaid : styles.pillUnpaid,
-              ]}
-            >
-              <View
-                style={[styles.pillDot, isPaid ? styles.pillDotPaid : styles.pillDotUnpaid]}
-              />
-              <Text style={[styles.pillText, isPaid ? styles.pillTextPaid : styles.pillTextUnpaid]}>
-                {isPaid ? 'Đã thanh toán' : 'Chưa thanh toán'}
-              </Text>
-            </View>
-          </View>
         </View>
-        <ScalePress style={styles.cardDelete} onPress={onDelete} scaleTo={0.88} hitSlop={8}>
-          <Ionicons name="trash-outline" size={15} color={COLORS.inkMuted} />
-        </ScalePress>
+        <View style={styles.cardHeadActions}>
+          <ScalePress style={styles.cardEdit} onPress={onEdit} scaleTo={0.88} hitSlop={8}>
+            <Ionicons name="create-outline" size={15} color={COLORS.primary} />
+          </ScalePress>
+          <ScalePress style={styles.cardDelete} onPress={onDelete} scaleTo={0.88} hitSlop={8}>
+            <Ionicons name="trash-outline" size={15} color={COLORS.inkMuted} />
+          </ScalePress>
+        </View>
       </View>
 
-      {/* Dải RFID */}
+      {/* Giá và trạng thái thanh toán nằm ngang 1 hàng */}
+      <View style={styles.cardPriceRow}>
+        <Text style={styles.cardPrice}>{formatCurrency(item.price)}</Text>
+        <View style={[styles.pill, isPaid ? styles.pillPaid : styles.pillUnpaid]}>
+          <View style={[styles.pillDot, isPaid ? styles.pillDotPaid : styles.pillDotUnpaid]} />
+          <Text style={[styles.pillText, isPaid ? styles.pillTextPaid : styles.pillTextUnpaid]}>
+            {isPaid ? 'Đã thanh toán' : 'Chưa thanh toán'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Dải thông tin Móc khóa & Trạng thái bảo vệ */}
       <View style={styles.rfid}>
         <View style={styles.rfidLeft}>
           <View style={styles.rfidIcon}>
-            <Ionicons name="radio-outline" size={14} color={COLORS.bronze} />
+            <Ionicons name="pricetag-outline" size={14} color={COLORS.bronze} />
           </View>
           <Text style={styles.rfidLabel} numberOfLines={1}>
             {item.tagLabel}
           </Text>
         </View>
 
-        {isEditing ? (
-          <View style={styles.rfidEdit}>
-            <TextInput
-              style={styles.rfidInput}
-              value={tempUid}
-              onChangeText={onChangeTempUid}
-              placeholder="UID HEX"
-              placeholderTextColor={COLORS.inkMuted}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              autoFocus
-              onSubmitEditing={onSaveUid}
-            />
-            <ScalePress style={styles.rfidSave} onPress={onSaveUid} scaleTo={0.9}>
-              <Ionicons name="checkmark" size={16} color={COLORS.champagne} />
-            </ScalePress>
-            <ScalePress style={styles.rfidCancel} onPress={onCancelEdit} scaleTo={0.9}>
-              <Ionicons name="close" size={16} color={COLORS.inkSoft} />
-            </ScalePress>
-          </View>
-        ) : (
-          <Pressable
-            style={styles.rfidRight}
-            onPress={isPaid ? undefined : onStartEdit}
-            disabled={isPaid}
-            hitSlop={6}
-          >
-            <Text style={styles.rfidUid}>{item.tagUid}</Text>
-            {!isPaid && <Ionicons name="create-outline" size={14} color={COLORS.bronze} />}
-          </Pressable>
-        )}
+        <View style={isPaid ? styles.rfidStatusPaid : styles.rfidStatusUnpaid}>
+          <Ionicons
+            name={isPaid ? 'shield-checkmark-outline' : 'lock-closed-outline'}
+            size={12}
+            color={isPaid ? COLORS.sage : COLORS.rose}
+          />
+          <Text style={isPaid ? styles.rfidStatusTextPaid : styles.rfidStatusTextUnpaid}>
+            {isPaid ? 'Cho phép qua cổng' : 'Đang bảo vệ'}
+          </Text>
+        </View>
       </View>
 
       {/* Hành động */}

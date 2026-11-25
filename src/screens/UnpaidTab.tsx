@@ -8,12 +8,7 @@ import { ProductCard } from '../components/ProductCard';
 type UnpaidTabProps = {
   visibleUnpaid: Product[];
   query: string;
-  editingId: string | null;
-  tempUid: string;
-  setTempUid: (v: string) => void;
-  onStartEdit: (id: string, uid: string) => void;
-  onCancelEdit: () => void;
-  onSaveUid: (id: string) => void;
+  onEditProduct: (item: Product) => void;
   onPayProduct: (item: Product) => void;
   onSimulateGate: (item: Product) => void;
   onDeleteProduct: (item: Product) => void;
@@ -22,12 +17,7 @@ type UnpaidTabProps = {
 export function UnpaidTab({
   visibleUnpaid,
   query,
-  editingId,
-  tempUid,
-  setTempUid,
-  onStartEdit,
-  onCancelEdit,
-  onSaveUid,
+  onEditProduct,
   onPayProduct,
   onSimulateGate,
   onDeleteProduct,
@@ -58,12 +48,7 @@ export function UnpaidTab({
             key={item.id}
             item={item}
             mode="unpaid"
-            isEditing={editingId === item.id}
-            tempUid={tempUid}
-            onChangeTempUid={setTempUid}
-            onStartEdit={() => onStartEdit(item.id, item.tagUid)}
-            onCancelEdit={onCancelEdit}
-            onSaveUid={() => onSaveUid(item.id)}
+            onEdit={() => onEditProduct(item)}
             onPrimary={() => onPayProduct(item)}
             onSecondary={() => onSimulateGate(item)}
             onDelete={() => onDeleteProduct(item)}

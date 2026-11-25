@@ -29,7 +29,6 @@ export function TopBar({
     <>
       <View style={styles.topBar}>
         <View style={styles.topBarText}>
-          <Text style={styles.greeting}>Hệ thống bán lẻ & an ninh RFID</Text>
           <Text style={styles.brand}>Smart Store</Text>
           <View style={styles.dateRow}>
             <Ionicons name="calendar-clear-outline" size={12} color={COLORS.inkMuted} />
@@ -64,7 +63,7 @@ export function TopBar({
           </View>
           <View style={styles.detectText}>
             <Text style={styles.detectTitle}>Phát hiện chip RFID mới</Text>
-            <Text style={styles.detectUid}>{lastScannedUid}</Text>
+            <Text style={styles.detectUid}>Thẻ chưa được xử lý • Chưa đăng ký</Text>
           </View>
           <ScalePress style={styles.detectBtn} onPress={() => onRegisterChip(lastScannedUid)}>
             <Text style={styles.detectBtnText}>Đăng ký</Text>

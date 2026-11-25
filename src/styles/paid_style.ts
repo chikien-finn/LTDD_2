@@ -25,9 +25,9 @@ export const paidStyles = StyleSheet.create({
   cardPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    marginTop: 10,
     gap: 8,
-    marginTop: 8,
   },
 
   cardPrice: {
@@ -48,6 +48,77 @@ export const paidStyles = StyleSheet.create({
     justifyContent: 'center',
   },
 
+  cardHeadActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  cardEdit: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  cardMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+
+  tagChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.amberSoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm,
+  },
+
+  tagChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.bronze,
+  },
+
+  rfidStatusUnpaid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.roseSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+  },
+
+  rfidStatusPaid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.sageSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+  },
+
+  rfidStatusTextUnpaid: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.rose,
+  },
+
+  rfidStatusTextPaid: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.sage,
+  },
+
   rfid: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -59,7 +130,7 @@ export const paidStyles = StyleSheet.create({
     borderStyle: 'dashed',
     paddingHorizontal: 10,
     paddingVertical: 8,
-    marginTop: 14,
+    marginTop: 10,
     gap: 8,
   },
 

@@ -19,6 +19,7 @@ import { CATEGORY_OPTIONS, getCategoryIcon, formatCurrency, haptic } from '../ut
 
 type AddProductModalProps = {
   visible: boolean;
+  isEditMode?: boolean;
   onClose: () => void;
   onSubmit: () => void;
   newName: string;
@@ -37,6 +38,7 @@ type AddProductModalProps = {
 
 export function AddProductModal({
   visible,
+  isEditMode = false,
   onClose,
   onSubmit,
   newName,
@@ -46,7 +48,6 @@ export function AddProductModal({
   newUid,
   setNewUid,
   newTagLabel,
-  setNewTagLabel,
   newIcon,
   setNewIcon,
   lastScannedUid,
@@ -68,8 +69,14 @@ export function AddProductModal({
           <View style={styles.sheetHandle} />
           <View style={styles.sheetHead}>
             <View style={styles.flex1}>
-              <Text style={styles.sheetTitle}>Thêm món đồ mới</Text>
-              <Text style={styles.sheetSub}>Gán chip RFID để theo dõi qua cổng an ninh</Text>
+              <Text style={styles.sheetTitle}>
+                {isEditMode ? 'Sửa thông tin món đồ' : 'Thêm món đồ mới'}
+              </Text>
+              <Text style={styles.sheetSub}>
+                {isEditMode
+                  ? 'Đổi tên, giảm giá hoặc tái sử dụng chip RFID'
+                  : 'Gán chip RFID để theo dõi qua cổng an ninh'}
+              </Text>
             </View>
             <ScalePress style={styles.sheetClose} onPress={onClose} scaleTo={0.9}>
               <Ionicons name="close" size={18} color={COLORS.inkSoft} />
@@ -92,7 +99,7 @@ export function AddProductModal({
               </View>
               <View style={styles.previewUid}>
                 <Text style={styles.previewUidText} numberOfLines={1}>
-                  {newUid.trim().toUpperCase() || 'UID'}
+                  {newTagLabel}
                 </Text>
               </View>
             </View>
@@ -155,41 +162,6 @@ export function AddProductModal({
               <Text style={styles.fieldSuffix}>VNĐ</Text>
             </View>
 
-            <View style={styles.fieldLabelRow}>
-              <Text style={[styles.fieldLabel, styles.fieldLabelNoMargin]}>Mã UID chip RFID</Text>
-              {Boolean(lastScannedUid) && (
-                <ScalePress style={styles.quickFill} onPress={() => setNewUid(lastScannedUid || '')}>
-                  <Ionicons name="flash" size={11} color={COLORS.amber} />
-                  <Text style={styles.quickFillText}>Dùng {lastScannedUid}</Text>
-                </ScalePress>
-              )}
-            </View>
-            <View style={styles.field}>
-              <Ionicons name="radio-outline" size={18} color={COLORS.inkMuted} />
-              <TextInput
-                style={[styles.fieldInput, styles.fieldMono]}
-                placeholder="A1B2C3D4"
-                placeholderTextColor={COLORS.inkMuted}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                value={newUid}
-                onChangeText={setNewUid}
-              />
-            </View>
-            <Text style={styles.fieldHint}>Quẹt chip qua cổng ESP32 để tự động nhận mã.</Text>
-
-            <Text style={styles.fieldLabel}>Nhãn móc khóa</Text>
-            <View style={styles.field}>
-              <Ionicons name="pricetag-outline" size={18} color={COLORS.inkMuted} />
-              <TextInput
-                style={styles.fieldInput}
-                placeholder="Ví dụ: Móc khóa #3"
-                placeholderTextColor={COLORS.inkMuted}
-                value={newTagLabel}
-                onChangeText={setNewTagLabel}
-              />
-            </View>
-
             <View style={styles.sheetBtns}>
               <ScalePress style={styles.btnGhost} onPress={onClose}>
                 <Text style={styles.btnGhostText}>Hủy</Text>
@@ -202,7 +174,9 @@ export function AddProductModal({
                   style={styles.btnPrimary}
                 >
                   <Ionicons name="cloud-upload-outline" size={18} color={COLORS.champagne} />
-                  <Text style={styles.btnPrimaryText}>Lưu lên hệ thống</Text>
+                  <Text style={styles.btnPrimaryText}>
+                    {isEditMode ? 'Lưu thay đổi' : 'Lưu lên hệ thống'}
+                  </Text>
                 </LinearGradient>
               </ScalePress>
             </View>

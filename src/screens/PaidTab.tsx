@@ -8,6 +8,7 @@ import { ProductCard } from '../components/ProductCard';
 type PaidTabProps = {
   visiblePaid: Product[];
   query: string;
+  onEditProduct: (item: Product) => void;
   onRefundProduct: (item: Product) => void;
   onSimulateGate: (item: Product) => void;
   onDeleteProduct: (item: Product) => void;
@@ -16,6 +17,7 @@ type PaidTabProps = {
 export function PaidTab({
   visiblePaid,
   query,
+  onEditProduct,
   onRefundProduct,
   onSimulateGate,
   onDeleteProduct,
@@ -46,12 +48,7 @@ export function PaidTab({
             key={item.id}
             item={item}
             mode="paid"
-            isEditing={false}
-            tempUid=""
-            onChangeTempUid={() => {}}
-            onStartEdit={() => {}}
-            onCancelEdit={() => {}}
-            onSaveUid={() => {}}
+            onEdit={() => onEditProduct(item)}
             onPrimary={() => onRefundProduct(item)}
             onSecondary={() => onSimulateGate(item)}
             onDelete={() => onDeleteProduct(item)}

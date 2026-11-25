@@ -35,6 +35,17 @@ export interface ScanLog {
   message: string;
 }
 
+export interface Transaction {
+  id: string;
+  productId: string;
+  productName: string;
+  price: number;
+  tagLabel: string;
+  icon: string;
+  time: string;
+  timestamp: number;
+}
+
 // 2 sản phẩm mẫu ban đầu chuẩn bị cho Firebase
 export const DEFAULT_PRODUCTS: Record<string, Product> = {
   'prod_1': {
@@ -103,10 +114,7 @@ export const subscribeProducts = (onData: (products: Product[]) => void) => {
         const list: Product[] = Object.values(data);
         onData(list);
       } else {
-        // Chưa có dữ liệu thì tự động tạo mẫu
-        seedInitialDatabase().then(() => {
-          onData(Object.values(DEFAULT_PRODUCTS));
-        });
+        onData([]);
       }
     },
     (error) => {
@@ -186,6 +194,35 @@ export const updateProductUid = async (productId: string, newUid: string): Promi
     return true;
   } catch (error) {
     console.error('Lỗi cập nhật UID Firebase:', error);
+    return false;
+  }
+};
+
+/**
+ * Cập nhật thông tin sản phẩm (tên, giá, icon) để tái sử dụng hoặc giảm giá
+ */
+export const updateProductInfo = async (
+  productId: string,
+  payload: { name: string; price: number; icon: string }
+): Promise<boolean> => {
+  try {
+    const productKey = `prod_${productId}`;
+    const res = await fetch(`${RTDB_URL}/products/${productKey}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return false;
+    }
+    if (isFirebaseConfigured()) {
+      try {
+        await update(ref(database, `products/${productKey}`), payload);
+      } catch (_) {}
+    }
+    return true;
+  } catch (error) {
+    console.error('Lỗi cập nhật thông tin sản phẩm Firebase:', error);
     return false;
   }
 };
@@ -386,5 +423,63 @@ export const pushSecurityLog = async (log: Omit<ScanLog, 'id'>) => {
     });
   } catch (error) {
     console.error('Lỗi ghi log Firebase:', error);
+  }
+};
+
+/**
+ * Lắng nghe danh sách giao dịch doanh thu thực thu (tách biệt với trạng thái tái sử dụng chip)
+ */
+export const subscribeTransactions = (onData: (txs: Transaction[]) => void) => {
+  if (!isFirebaseConfigured()) {
+    onData([]);
+    return () => {};
+  }
+
+  const txRef = ref(database, 'transactions');
+  const unsubscribe = onValue(txRef, (snapshot) => {
+    const data = snapshot.val();
+    if (data) {
+      const list: Transaction[] = Object.keys(data)
+        .map((key) => ({
+          id: key,
+          ...data[key],
+        }))
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      onData(list);
+    } else {
+      onData([]);
+    }
+  });
+
+  return () => off(txRef, 'value', unsubscribe);
+};
+
+/**
+ * Ghi 1 giao dịch doanh thu cố định khi thanh toán thành công
+ */
+export const pushTransaction = async (tx: Omit<Transaction, 'id'>): Promise<boolean> => {
+  try {
+    const res = await fetch(`${RTDB_URL}/transactions.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tx),
+    });
+    return res.ok;
+  } catch (error) {
+    console.error('Lỗi ghi transaction Firebase:', error);
+    return false;
+  }
+};
+
+/**
+ * Xóa toàn bộ lịch sử doanh thu (reset ca/ngày mới)
+ */
+export const clearTransactions = async (): Promise<boolean> => {
+  try {
+    const res = await fetch(`${RTDB_URL}/transactions.json`, { method: 'DELETE' });
+    return res.ok;
+  } catch (error) {
+    console.error('Lỗi xóa transactions Firebase:', error);
+    return false;
   }
 };

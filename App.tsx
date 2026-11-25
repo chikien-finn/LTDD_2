@@ -17,10 +17,14 @@ import {
   Product,
   GateStatus,
   EnvironmentData,
+  Transaction,
   DEFAULT_PRODUCTS,
   subscribeProducts,
+  subscribeTransactions,
+  pushTransaction,
+  clearTransactions,
   updateProductPayment,
-  updateProductUid,
+  updateProductInfo,
   subscribeEnvironment,
   subscribeGateStatus,
   pushSecurityLog,
@@ -34,6 +38,7 @@ import {
   TabType,
   haptic,
   animateLayout,
+  formatCurrency,
 } from './src/utils/helpers';
 import { TopBar } from './src/components/TopBar';
 import { BottomNav, TabItem } from './src/components/BottomNav';
@@ -73,13 +78,13 @@ function SmartStoreScreen() {
     lastUpdated: 'Vừa xong',
   });
   const [alertCount, setAlertCount] = useState<number>(0);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [isMqttConnected, setIsMqttConnected] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<TabType>('unpaid');
   const [query, setQuery] = useState<string>('');
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [tempUid, setTempUid] = useState<string>('');
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Modal Thêm sản phẩm mới
@@ -100,9 +105,12 @@ function SmartStoreScreen() {
 
   // Toast
   const [toast, setToast] = useState<ToastData | null>(null);
-  const showToast = useCallback((type: ToastType, title: string, message?: string) => {
-    setToast({ id: Date.now(), type, title, message });
-  }, []);
+  const showToast = useCallback(
+    (type: ToastType, title: string, message?: string, onPress?: () => void) => {
+      setToast({ id: Date.now(), type, title, message, onPress });
+    },
+    []
+  );
 
   // Hiệu ứng xoay nút đồng bộ
   const spin = useRef(new Animated.Value(0)).current;
@@ -128,7 +136,7 @@ function SmartStoreScreen() {
   // Đăng ký lắng nghe Firebase Realtime Database & MQTT Broker
   useEffect(() => {
     const unsubProducts = subscribeProducts((data) => {
-      if (data && data.length > 0) setProducts(data);
+      setProducts(data || []);
     });
 
     const unsubGate = subscribeGateStatus((data) => {
@@ -142,6 +150,10 @@ function SmartStoreScreen() {
 
     const unsubEnv = subscribeEnvironment((data) => {
       if (data) setEnvironment(data);
+    });
+
+    const unsubTransactions = subscribeTransactions((data) => {
+      setTransactions(data);
     });
 
     // Khởi tạo MQTT lắng nghe trực tiếp từ ESP32
@@ -164,12 +176,20 @@ function SmartStoreScreen() {
           `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')} ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getFullYear()}`;
 
         const isPaid = data.status === 'PAID';
+        const isUnknown =
+          data.status === 'UNKNOWN' ||
+          !productsRef.current.some(
+            (p) => p.tagUid.toUpperCase() === (data.uid || '').toUpperCase()
+          );
+
         setGate((prev) => ({
           ...prev,
           lastSeen: timeFormatted,
           lastScannedUid: data.uid,
-          lastScannedStatus: isPaid ? 'PASS' : 'ALERT',
-          lastMessage: `${data.product}: ${data.note || data.status}`,
+          lastScannedStatus: isPaid ? 'PASS' : isUnknown ? 'IDLE' : 'ALERT',
+          lastMessage: isUnknown
+            ? `Thẻ ${data.uid} chưa được đăng ký`
+            : `${data.product}: ${data.note || data.status}`,
         }));
 
         if (isPaid) {
@@ -179,6 +199,8 @@ function SmartStoreScreen() {
             'Cảm ơn đã mua hàng!',
             `"${data.product || 'Sản phẩm'}" đã thanh toán • Mời qua cổng`
           );
+        } else if (isUnknown) {
+          haptic.warning();
         } else {
           setAlertCount((prev) => prev + 1);
           haptic.error();
@@ -213,6 +235,7 @@ function SmartStoreScreen() {
       unsubProducts();
       unsubGate();
       unsubEnv();
+      unsubTransactions();
       mqttService.disconnect();
     };
   }, []);
@@ -221,7 +244,7 @@ function SmartStoreScreen() {
   const unpaidProducts = products.filter((p) => !p.isPaid);
   const paidProducts = products.filter((p) => p.isPaid);
   const unpaidTotal = unpaidProducts.reduce((sum, item) => sum + (item.price || 0), 0);
-  const paidTotal = paidProducts.reduce((sum, item) => sum + (item.price || 0), 0);
+  const totalRevenue = transactions.reduce((sum, tx) => sum + (tx.price || 0), 0);
 
   const q = query.trim().toLowerCase();
   const matches = (p: Product) =>
@@ -248,7 +271,6 @@ function SmartStoreScreen() {
     haptic.light();
     animateLayout();
     setActiveTab(tab);
-    setEditingId(null);
   };
 
   const handleManualSync = async () => {
@@ -269,11 +291,30 @@ function SmartStoreScreen() {
 
   const handlePayProduct = async (item: Product) => {
     animateLayout();
-    setProducts((prev) => prev.map((p) => (p.id === item.id ? { ...p, isPaid: true } : p)));
+    const updatedProducts = products.map((p) => (p.id === item.id ? { ...p, isPaid: true } : p));
+    setProducts(updatedProducts);
     const ok = await updateProductPayment(item.id, true);
     if (ok) {
+      mqttService.sendGateCommand('SYNC');
+      const now = new Date();
+      const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')} ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+      await pushTransaction({
+        productId: item.id,
+        productName: item.name,
+        price: item.price || 0,
+        tagLabel: item.tagLabel,
+        icon: item.icon || '👕',
+        time: timeStr,
+        timestamp: Date.now(),
+      });
+      const newRevenue = totalRevenue + (item.price || 0);
       haptic.success();
-      showToast('success', 'Thanh toán thành công', `"${item.name}" đã có thể qua cổng an ninh.`);
+      showToast(
+        'success',
+        `Thanh toán thành công (+${formatCurrency(item.price || 0)})`,
+        `${item.name} • Tổng doanh thu: ${formatCurrency(newRevenue)} (Nhấn để xem)`,
+        () => changeTab('revenue')
+      );
     } else {
       setProducts((prev) => prev.map((p) => (p.id === item.id ? { ...p, isPaid: false } : p)));
       haptic.error();
@@ -286,6 +327,7 @@ function SmartStoreScreen() {
     setProducts((prev) => prev.map((p) => (p.id === item.id ? { ...p, isPaid: false } : p)));
     const ok = await updateProductPayment(item.id, false);
     if (ok) {
+      mqttService.sendGateCommand('SYNC');
       haptic.warning();
       showToast('info', 'Đã đặt lại chưa thanh toán', `Mang "${item.name}" qua cổng sẽ kích hoạt còi.`);
     } else {
@@ -301,20 +343,70 @@ function SmartStoreScreen() {
       Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên món đồ!');
       return;
     }
+
+    const parsedPrice = parseInt(newPrice, 10) || 200000;
+
+    // Chế độ SỬA món đồ (đổi tên để tái sử dụng, giảm giá, đổi icon - GIỮ NGUYÊN UID và nhãn)
+    if (editingProduct) {
+      const targetId = editingProduct.id;
+      const updated = {
+        name: newName.trim(),
+        price: parsedPrice,
+        icon: newIcon,
+      };
+      animateLayout();
+      setProducts((prev) =>
+        prev.map((p) => (p.id === targetId ? { ...p, ...updated } : p))
+      );
+      setShowAddModal(false);
+      setEditingProduct(null);
+      setNewName('');
+      setNewPrice('250000');
+      setNewUid('');
+
+      const ok = await updateProductInfo(targetId, updated);
+      if (ok) {
+        mqttService.sendGateCommand('SYNC');
+        haptic.success();
+        showToast('success', 'Đã cập nhật món đồ', `${updated.name} • ${parsedPrice.toLocaleString('vi-VN')}đ`);
+      } else {
+        haptic.error();
+        showToast('error', 'Lưu thất bại', 'Không cập nhật được lên Firebase!');
+      }
+      return;
+    }
+
     if (!newUid.trim()) {
       haptic.error();
-      Alert.alert('Thiếu mã RFID', 'Vui lòng nhập mã UID của chip/móc khóa!');
+      Alert.alert('Chưa có mã chip RFID', 'Vui lòng quẹt chip qua đầu đọc ESP32 để nhận mã UID!');
       return;
     }
 
     const cleanUid = newUid.trim().toUpperCase().replace(/\s+/g, '');
+    if (products.some((p) => p.tagUid.toUpperCase() === cleanUid)) {
+      haptic.error();
+      Alert.alert('Trùng mã UID', `Mã chip "${cleanUid}" đã được gán cho sản phẩm khác!`);
+      return;
+    }
+
+    const safeTagLabel =
+      products.some((p) => p.tagLabel.trim().toLowerCase() === newTagLabel.trim().toLowerCase())
+        ? getNextTagLabel(products)
+        : newTagLabel.trim();
+
+    if (!safeTagLabel) {
+      haptic.error();
+      Alert.alert('Đã dùng hết 10 chip', 'Bạn chỉ có tối đa 10 móc khóa (#1 – #10). Hãy xóa bớt món cũ trước!');
+      return;
+    }
+
     const newProd: Product = {
       id: Date.now().toString(),
       name: newName.trim(),
       category: 'Thời trang thông minh',
       price: parseInt(newPrice, 10) || 200000,
       tagUid: cleanUid,
-      tagLabel: newTagLabel.trim() || `Móc khóa #${products.length + 1}`,
+      tagLabel: safeTagLabel,
       isPaid: false,
       icon: newIcon,
     };
@@ -332,6 +424,7 @@ function SmartStoreScreen() {
     haptic.success();
     showToast('success', 'Đã thêm món đồ mới', `${newProd.name} • UID ${newProd.tagUid}`);
     await addProduct(newProd);
+    mqttService.sendGateCommand('SYNC');
   };
 
   const handleDeleteProduct = (item: Product) => {
@@ -346,23 +439,21 @@ function SmartStoreScreen() {
           setProducts((prev) => prev.filter((p) => p.id !== item.id));
           showToast('info', 'Đã xóa sản phẩm', item.name);
           await deleteProduct(item.id);
+          mqttService.sendGateCommand('SYNC');
         },
       },
     ]);
   };
 
-  const handleSaveUid = async (id: string) => {
-    if (!tempUid.trim()) {
-      setEditingId(null);
-      return;
-    }
-    const cleanUid = tempUid.trim().toUpperCase().replace(/\s+/g, '');
-    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, tagUid: cleanUid } : p)));
-    setEditingId(null);
-    setTempUid('');
-    haptic.success();
-    showToast('success', 'Đã cập nhật mã UID', cleanUid);
-    await updateProductUid(id, cleanUid);
+  const openEditModal = (item: Product) => {
+    haptic.light();
+    setEditingProduct(item);
+    setNewName(item.name);
+    setNewPrice(String(item.price || 0));
+    setNewUid(item.tagUid);
+    setNewTagLabel(item.tagLabel);
+    setNewIcon(item.icon || '👕');
+    setShowAddModal(true);
   };
 
   const simulateGateScan = async (product: Product) => {
@@ -379,10 +470,11 @@ function SmartStoreScreen() {
         : 'CẢNH BÁO: CHƯA THANH TOÁN! Kích hoạt còi báo động',
     };
 
-    pushSecurityLog(logEntry);
     if (!isSuccess) {
       setAlertCount((prev) => prev + 1);
     }
+
+    mqttService.sendGateCommand(isSuccess ? 'PASS' : 'ALERT');
 
     if (isSuccess) {
       haptic.success();
@@ -432,14 +524,44 @@ function SmartStoreScreen() {
     }
   };
 
+  const getNextTagLabel = (list: Product[]): string | null => {
+    const usedNumbers = new Set<number>();
+    list.forEach((p) => {
+      const m = (p.tagLabel || '').match(/#(\d+)/);
+      if (m) {
+        usedNumbers.add(parseInt(m[1], 10));
+      }
+    });
+    for (let i = 1; i <= 10; i++) {
+      if (!usedNumbers.has(i)) {
+        return `Móc khóa #${i}`;
+      }
+    }
+    return null;
+  };
+
   const openAddModal = (prefillUid?: string) => {
+    const nextLabel = getNextTagLabel(productsRef.current);
+    if (!nextLabel) {
+      haptic.error();
+      Alert.alert(
+        'Đã dùng hết 10 chip',
+        'Bạn chỉ có tối đa 10 móc khóa (#1 – #10). Hãy xóa bớt sản phẩm cũ trước khi thêm mới!'
+      );
+      return;
+    }
     haptic.light();
+    setEditingProduct(null);
+    setNewName('');
+    setNewPrice('250000');
     if (prefillUid) {
       setNewUid(prefillUid);
     } else if (hasUnknownChip) {
       setNewUid(gate.lastScannedUid);
+    } else {
+      setNewUid('');
     }
-    setNewTagLabel(`Móc khóa #${products.length + 1}`);
+    setNewTagLabel(nextLabel);
     setShowAddModal(true);
   };
 
@@ -499,20 +621,7 @@ function SmartStoreScreen() {
           <UnpaidTab
             visibleUnpaid={visibleUnpaid}
             query={query}
-            editingId={editingId}
-            tempUid={tempUid}
-            setTempUid={setTempUid}
-            onStartEdit={(id, tagUid) => {
-              animateLayout();
-              setEditingId(id);
-              setTempUid(tagUid);
-            }}
-            onCancelEdit={() => {
-              animateLayout();
-              setEditingId(null);
-              setTempUid('');
-            }}
-            onSaveUid={handleSaveUid}
+            onEditProduct={openEditModal}
             onPayProduct={handlePayProduct}
             onSimulateGate={simulateGateScan}
             onDeleteProduct={handleDeleteProduct}
@@ -524,6 +633,7 @@ function SmartStoreScreen() {
           <PaidTab
             visiblePaid={visiblePaid}
             query={query}
+            onEditProduct={openEditModal}
             onRefundProduct={handleRefundProduct}
             onSimulateGate={simulateGateScan}
             onDeleteProduct={handleDeleteProduct}
@@ -539,6 +649,8 @@ function SmartStoreScreen() {
             humStatus={humStatus}
             lastUpdated={environment.lastUpdated}
             isMqttConnected={isMqttConnected}
+            isCloudConnected={isConfigured}
+            isEspOnline={isGateOnline}
           />
         )}
 
@@ -558,13 +670,18 @@ function SmartStoreScreen() {
         {/* ================= TAB 5: BÁO CÁO DOANH THU ================= */}
         {activeTab === 'revenue' && (
           <RevenueTab
-            isGateOnline={isGateOnline}
             isMqttConnected={isMqttConnected}
-            paidTotal={paidTotal}
+            totalRevenue={totalRevenue}
             unpaidTotal={unpaidTotal}
-            paidProducts={paidProducts}
+            transactions={transactions}
             products={products}
             alertCount={alertCount}
+            onClearTransactions={async () => {
+              animateLayout();
+              setTransactions([]);
+              await clearTransactions();
+              showToast('info', 'Đã đặt lại doanh thu', 'Lịch sử doanh thu đã được đưa về 0đ.');
+            }}
           />
         )}
       </ScrollView>
@@ -575,16 +692,19 @@ function SmartStoreScreen() {
         activeTab={activeTab}
         onChangeTab={changeTab}
         bottomInset={insets.bottom}
-        onOpenAddModal={() => openAddModal()}
       />
 
       {/* Toast thông báo */}
       <Toast toast={toast} top={insets.top + 8} onHide={() => setToast(null)} />
 
-      {/* Modal Thêm món đồ mới */}
+      {/* Modal Thêm / Sửa món đồ */}
       <AddProductModal
         visible={showAddModal}
-        onClose={() => setShowAddModal(false)}
+        isEditMode={Boolean(editingProduct)}
+        onClose={() => {
+          setShowAddModal(false);
+          setEditingProduct(null);
+        }}
         onSubmit={handleCreateProduct}
         newName={newName}
         setNewName={setNewName}

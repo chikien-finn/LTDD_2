@@ -114,7 +114,60 @@ export const environmentStyles = StyleSheet.create({
 
   envBarAlert: {
     backgroundColor: COLORS.rose,
-  }
+  },
+
+  envSysBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginBottom: 12,
+  },
+
+  envSysChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    borderRadius: RADIUS.pill,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
+
+  envSysDotOn: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: COLORS.sage,
+  },
+
+  envSysDotOff: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: COLORS.rose,
+  },
+
+  envSysText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.inkSoft,
+  },
+
+  envSysStatusOn: {
+    color: COLORS.sage,
+    fontWeight: '700',
+  },
+
+  envSysStatusOff: {
+    color: COLORS.rose,
+    fontWeight: '700',
+  },
+
 });
 
 export default environmentStyles;

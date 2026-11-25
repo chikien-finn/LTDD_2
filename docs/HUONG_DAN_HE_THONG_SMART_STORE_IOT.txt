@@ -29,6 +29,7 @@ MỤC LỤC:
 - 01 Màn hình OLED 0.96 inch giao tiếp I2C (SSD1306, 128x64).
 - 01 Còi báo động Buzzer.
 - 01 Cảm biến nhiệt độ & độ ẩm DHT22 (vỏ màu trắng, độ chính xác cao).
+- 01 Cảm biến thu hồng ngoại IR Receiver (VS1838B / HX1838) + 01 Remote hồng ngoại (điều khiển đóng/mở cổng Barrier từ xa).
 - Dây cắm Dupont (Cái - Cái hoặc Đực - Cái).
 - Cáp nạp Micro-USB kết nối máy tính.
 
@@ -67,6 +68,13 @@ E. Cảm biến Nhiệt ẩm DHT22 -> ESP32:
    + Chân DATA  ---> Nối vào GPIO 13
    + Chân GND   ---> Nối vào chân GND
 
+F. Cảm biến Thu Hồng Ngoại IR Receiver (VS1838B / HX1838) -> ESP32:
+   * Cách phân biệt chân: Quay mặt lồi (mắt thu) hướng về phía bạn, nhìn từ TRÁI sang PHẢI (chân 1 - 2 - 3):
+   + Chân 1 (OUT / DATA) ---> Nối vào GPIO 35 (Input-only)
+   + Chân 2 (GND / -)    ---> Nối vào chân GND
+   + Chân 3 (VCC / +)    ---> Nối vào chân 3.3V (hoặc 5V)
+   * LƯU Ý: Code đã tích hợp bộ lọc nhiễu ánh sáng đèn phòng (chỉ nhận tín hiệu remote hợp lệ, chống dội 400ms).
+
 
 3. THIẾT LẬP ARDUINO IDE VÀ NẠP CODE CHO ESP32
 --------------------------------------------------------------------------------
@@ -76,9 +84,11 @@ A. Cài đặt thư viện (Vào Tools -> Manage Libraries... hoặc bấm Ctrl 
    3. "Adafruit SSD1306" bởi Adafruit (Bấm "Install All" để cài kèm Adafruit GFX)
    4. "ArduinoJson" bởi Benoit Blanchon (Khuyên dùng v6.x hoặc v7.x)
    5. "DHT sensor library" bởi Adafruit (Bấm "Install All")
+   6. "IRremoteESP8266" bởi crankyoldgit (Đọc tín hiệu Remote hồng ngoại trên ESP32)
 
 B. Đường dẫn file code ESP32 trong máy tính của bạn:
-   D:\02_HocTap\nam4_ky1_code\DiDong\App_cua_hang_thong_minh\arduino\SmartStore_ESP32\SmartStore_ESP32.ino
+   D:\02_HocTap\nam4_ky1_code\DiDong\App_cua_hang_thong_minh\code_esp32\cuahangthongminh.ino
+   (Hoặc nạp nhanh bằng PlatformIO CLI với lệnh: pio run -t upload)
 
 C. Cấu hình WiFi và cảm biến trong code trước khi nạp:
    - Dòng 22 - 23: Điền tên WiFi (chỉ hỗ trợ 2.4GHz) và mật khẩu WiFi:
@@ -172,8 +182,13 @@ KỊCH BẢN 2: THANH TOÁN VÀ TỰ ĐỘNG MỞ CỔNG BARRIER (Đã thanh to�
 
 KỊCH BẢN 3: GIÁM SÁT MÔI TRƯỜNG KHO THỜI TRANG THÔNG MINH
 - Cảm biến DHT22 liên tục đo nhiệt độ và độ ẩm phòng thử đồ / kho hàng chuẩn xác.
-- Cứ mỗi 15 giây, dữ liệu được ESP32 cập nhật lên Firebase và hiển thị trực quan lên App và OLED.
+- Cứ mỗi 2 giây, dữ liệu được ESP32 cập nhật lên App qua MQTT (và đồng bộ Firebase) và hiển thị trực quan lên App và OLED.
 - Giúp bảo quản quần áo không bị ẩm mốc, tăng tính tiện ích cho mô hình Cửa hàng thông minh.
+
+KỊCH BẢN 4: ĐIỀU KHIỂN ĐÓNG / MỞ CỔNG BARRIER BẰNG REMOTE HỒNG NGOẠI
+- Hướng Remote hồng ngoại vào mắt thu IR (GPIO 35) và bấm bất kỳ phím nào trên Remote.
+- Cổng Barrier tự động đảo trạng thái (Đang đóng -> Mở cổng; Đang mở -> Đóng cổng), tự xả khóa an ninh nếu trước đó bị khóa.
+- Còi Buzzer kêu 1 tiếng "bíp" xác nhận, màn hình OLED hiển thị trạng thái "REMOTE DIEU KHIEN: MO/DONG CONG BARRIER".
 
 ================================================================================
 CHÚC BẠN BÁO CÁO VÀ THUYẾT TRÌNH ĐỒ ÁN ĐẠT ĐIỂM TỐI ĐA!

@@ -160,6 +160,30 @@ export const modalStyles = StyleSheet.create({
     color: COLORS.inkMuted,
   },
 
+  fieldReadonly: {
+    backgroundColor: COLORS.surfaceWarm,
+  },
+
+  fieldReadonlyText: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.inkSoft,
+  },
+
+  autoTagBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.primarySoft,
+  },
+
+  autoTagBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+
   quickFill: {
     flexDirection: 'row',
     alignItems: 'center',
