@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, ActivityIndicator, Alert, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GateStatus, ScanLog, fetchLogPage, clearFirebaseLogs } from '../firebase/databaseService';
 import { COLORS } from '../styles/theme';
@@ -16,6 +16,10 @@ type SecurityTabProps = {
   onSendGate: (cmd: 'OPEN' | 'CLOSE') => void;
   logs?: ScanLog[];
   onClearLogs?: () => void;
+  readLogIds?: Record<string, boolean>;
+  onReadLog?: (log: ScanLog) => void;
+  onReadAllLogs?: () => void;
+  onTotalLogsChange?: (total: number) => void;
 };
 
 export function SecurityTab({
@@ -23,12 +27,18 @@ export function SecurityTab({
   isMqttConnected,
   onSendGate,
   onClearLogs,
+  readLogIds = {},
+  onReadLog,
+  onReadAllLogs,
+  onTotalLogsChange,
 }: SecurityTabProps) {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalLogs, setTotalLogs] = useState<number>(0);
   const [pageLogs, setPageLogs] = useState<ScanLog[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const onTotalLogsChangeRef = React.useRef(onTotalLogsChange);
+  onTotalLogsChangeRef.current = onTotalLogsChange;
 
   const loadPage = useCallback(async (page: number) => {
     setIsLoading(true);
@@ -37,6 +47,7 @@ export function SecurityTab({
     setTotalPages(result.totalPages);
     setTotalLogs(result.totalLogs);
     setCurrentPage(result.currentPage);
+    onTotalLogsChangeRef.current?.(result.totalLogs);
     setIsLoading(false);
   }, []);
 
@@ -193,10 +204,20 @@ export function SecurityTab({
             <Text style={styles.refreshBtnText}>Làm mới</Text>
           </ScalePress>
           {totalLogs > 0 && (
-            <ScalePress style={styles.clearBtn} onPress={handleClearLogs} disabled={isLoading}>
-              <Ionicons name="trash-outline" size={13} color={COLORS.inkSoft} />
-              <Text style={styles.clearBtnText}>Xóa</Text>
-            </ScalePress>
+            <>
+              <ScalePress
+                style={styles.refreshBtn}
+                onPress={onReadAllLogs}
+                disabled={isLoading}
+              >
+                <Ionicons name="checkmark-done-outline" size={13} color={COLORS.inkSoft} />
+                <Text style={styles.refreshBtnText}>Đọc tất cả</Text>
+              </ScalePress>
+              <ScalePress style={styles.clearBtn} onPress={handleClearLogs} disabled={isLoading}>
+                <Ionicons name="trash-outline" size={13} color={COLORS.inkSoft} />
+                <Text style={styles.clearBtnText}>Xóa</Text>
+              </ScalePress>
+            </>
           )}
         </View>
       </View>
@@ -217,6 +238,7 @@ export function SecurityTab({
         <View>
           {pageLogs.map((log, idx, arr) => {
             const isAlert = log.status === 'ALERT';
+            const isRead = Boolean(readLogIds[log.id]);
             return (
               <View key={log.id} style={styles.tlRow}>
                 <View style={styles.tlRail}>
@@ -225,11 +247,24 @@ export function SecurityTab({
                   </View>
                   {idx < arr.length - 1 ? <View style={styles.tlLine} /> : null}
                 </View>
-                <View style={styles.tlCard}>
+                <Pressable
+                  style={[
+                    styles.tlCard,
+                    isRead
+                      ? styles.tlCardRead
+                      : isAlert
+                        ? styles.tlCardUnreadAlert
+                        : styles.tlCardUnread,
+                  ]}
+                  onPress={() => onReadLog?.(log)}
+                >
                   <View style={styles.tlTop}>
-                    <Text style={[styles.tlStatus, isAlert ? styles.tlStatusAlert : styles.tlStatusPass]}>
-                      {isAlert ? 'Cảnh báo trộm' : 'Qua cổng hợp lệ'}
-                    </Text>
+                    <View style={styles.tlStatusRow}>
+                      {!isRead && <View style={styles.tlUnreadDot} />}
+                      <Text style={[styles.tlStatus, isAlert ? styles.tlStatusAlert : styles.tlStatusPass]}>
+                        {isAlert ? 'Cảnh báo trộm' : 'Qua cổng hợp lệ'}
+                      </Text>
+                    </View>
                     <Text style={styles.tlTime} numberOfLines={1}>
                       {formatLogTime(log.time)}
                     </Text>
@@ -246,7 +281,7 @@ export function SecurityTab({
                       {log.message}
                     </Text>
                   ) : null}
-                </View>
+                </Pressable>
               </View>
             );
           })}

@@ -189,6 +189,37 @@ export const securityStyles = StyleSheet.create({
     borderColor: COLORS.line,
   },
 
+  tlCardUnread: {
+    backgroundColor: COLORS.sand,
+    borderColor: COLORS.lineStrong,
+    borderWidth: 1.5,
+  },
+
+  tlCardUnreadAlert: {
+    backgroundColor: '#FFF3E0',
+    borderColor: '#F2B880',
+    borderWidth: 1.5,
+  },
+
+  tlCardRead: {
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.line,
+    opacity: 0.72,
+  },
+
+  tlUnreadDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.primary,
+  },
+
+  tlStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
   tlTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -197,6 +197,15 @@ export const commonStyles = StyleSheet.create({
     fontWeight: '700',
   },
 
+  detectCloseBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.sandDeep,
+  },
+
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -216,6 +225,46 @@ export const commonStyles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.ink,
     paddingVertical: 0,
+  },
+
+  searchSuggestionsBox: {
+    marginTop: 6,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    overflow: 'hidden',
+    ...shadow(2),
+  },
+
+  searchSuggestionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.line,
+  },
+
+  searchSuggestionIcon: {
+    fontSize: 18,
+  },
+
+  searchSuggestionTextWrap: {
+    flex: 1,
+  },
+
+  searchSuggestionTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.ink,
+  },
+
+  searchSuggestionSub: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    marginTop: 1,
   },
 
   sectionHead: {

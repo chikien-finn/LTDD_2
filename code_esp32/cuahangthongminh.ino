@@ -36,10 +36,12 @@
 
 // ---------------------- 1. CAU HINH WIFI & FIREBASE ----------------------
 // const char* ssid     = "Omgprice";  // Ten WiFi cua ban
-const char* ssid     = "PHONG 312-314-2.4G";  // WiFi test o nha
-const char* password = "phong312314";  // Mat khau WiFi cua ban
-// const char* ssid     = "Omgprice";  // WiFi test o nha
-// const char* password = "kienpro2";  // Mat khau WiFi cua ban
+// const char* ssid     = "PHONG 312-314-2.4G";  // WiFi test o nha
+// const char* password = "phong312314";  // Mat khau WiFi cua ban
+const char* ssid     = "Omgprice";  // WiFi test o nha
+const char* password = "kienpro2";  // Mat khau WiFi cua ban
+// const char* ssid     = "Danh Ngoc";  // WiFi test o nha
+// const char* password = "0982555644";  // Mat khau WiFi cua ban
 
 const char* FIREBASE_HOST = "https://cuahangthongminhesp32-default-rtdb.asia-southeast1.firebasedatabase.app";
 
@@ -383,12 +385,12 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 }
 
 // ==============================================================================
-// DÒ TÌM IP MÁY TÍNH CHẠY BROKER QUA mDNS
+// DÒ TÌM IP MÁY TÍNH CHẠY BROKER QUA mDNS + FALLBACK FIREBASE /serverConfig.json
 // ==============================================================================
 bool resolveMqttServer() {
   Serial.printf("[mDNS] Dang do tim IP may tinh '%s' trong mang LAN...\n", pc_hostname);
   
-  IPAddress resolvedIP = MDNS.queryHost(pc_hostname, 2000);
+  IPAddress resolvedIP = MDNS.queryHost(pc_hostname, 800);
   if (resolvedIP != IPAddress(0, 0, 0, 0) && resolvedIP.toString() != "0.0.0.0") {
     mqtt_server_ip = resolvedIP;
     isMqttServerResolved = true;
@@ -396,8 +398,31 @@ bool resolveMqttServer() {
     Serial.printf(" >>> [mDNS] DA TIM THAY MAY TINH! IP: %s\n", mqtt_server_ip.toString().c_str());
     return true;
   }
+
+  // Fallback: Lay IP Broker tu Firebase /serverConfig.json (giong Mobile App) khi router/Windows chan mDNS
+  Serial.println(" >>> [mDNS] Khong thay qua mDNS, dang lay IP Broker tu Firebase...");
+  fbHttps.begin(fbClient, String(FIREBASE_HOST) + "/serverConfig.json");
+  int httpCode = fbHttps.GET();
+  if (httpCode == HTTP_CODE_OK) {
+    String payload = fbHttps.getString();
+    fbHttps.end();
+    StaticJsonDocument<256> doc;
+    if (!deserializeJson(doc, payload)) {
+      String hostStr = doc["brokerHost"].as<String>();
+      hostStr.trim();
+      if (hostStr.length() > 0 && resolvedIP.fromString(hostStr)) {
+        mqtt_server_ip = resolvedIP;
+        isMqttServerResolved = true;
+        mqttClient.setServer(mqtt_server_ip, mqtt_port);
+        Serial.printf(" >>> [FIREBASE] DA LAY DUOC IP BROKER: %s\n", mqtt_server_ip.toString().c_str());
+        return true;
+      }
+    }
+  } else {
+    fbHttps.end();
+  }
   
-  Serial.println(" >>> [mDNS] Chua tim thay IP may tinh qua mDNS, se thu lai...");
+  Serial.println(" >>> [MQTT] Chua tim thay IP may tinh (mDNS & Firebase), se thu lai...");
   return false;
 }
 
@@ -592,6 +617,20 @@ void loop() {
       pendingLogHead = (pendingLogHead + 1) % MAX_PENDING_LOGS;
       pendingLogCount--;
       sendLogToFirebase(logItem.productName, logItem.uid, logItem.status, logItem.message);
+    }
+  }
+
+  // Tu kiem tra & hoi phuc module RFID RC522 moi 10s neu bi sut ap/tat ang-ten SPI
+  static unsigned long lastRfidHealthCheck = 0;
+  if (millis() - lastRfidHealthCheck > 10000) {
+    lastRfidHealthCheck = millis();
+    byte tx = rfc.PCD_ReadRegister(rfc.TxControlReg);
+    byte v = rfc.PCD_ReadRegister(rfc.VersionReg);
+    if (v == 0x00 || v == 0xFF || (tx & 0x03) != 0x03) {
+      Serial.printf("[RFID] Phat hien RC522 mat trang thai (Ver=0x%02X, Tx=0x%02X) -> Khoi dong lai...\n", v, tx);
+      rfc.PCD_Init();
+      rfc.PCD_AntennaOn();
+      rfc.PCD_SetAntennaGain(rfc.RxGain_max);
     }
   }
 

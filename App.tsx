@@ -7,6 +7,8 @@ import {
   Animated,
   Easing,
   Pressable,
+  Text,
+  Keyboard,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,6 +31,8 @@ import {
   subscribeGateStatus,
   pushSecurityLog,
   fetchProductsDirect,
+  fetchAllLogIds,
+  fetchTotalLogCount,
   addProduct,
   deleteProduct,
 } from './src/firebase/databaseService';
@@ -78,11 +82,16 @@ function SmartStoreScreen() {
     lastUpdated: 'Vừa xong',
   });
   const [alertCount, setAlertCount] = useState<number>(0);
+  const [totalLogCount, setTotalLogCount] = useState<number>(0);
+  const [readLogIds, setReadLogIds] = useState<Record<string, boolean>>({});
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [isMqttConnected, setIsMqttConnected] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<TabType>('unpaid');
-  const [query, setQuery] = useState<string>('');
+  const [unpaidQuery, setUnpaidQuery] = useState<string>('');
+  const [paidQuery, setPaidQuery] = useState<string>('');
+  const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
+  const [dismissedUnknownUid, setDismissedUnknownUid] = useState<string>('');
 
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -156,6 +165,8 @@ function SmartStoreScreen() {
       setTransactions(data);
     });
 
+    fetchTotalLogCount().then(setTotalLogCount);
+
     // Khởi tạo MQTT lắng nghe trực tiếp từ ESP32
     mqttService.init({
       onConnectionChange: (connected) => {
@@ -193,6 +204,7 @@ function SmartStoreScreen() {
         }));
 
         if (isPaid) {
+          setTotalLogCount((prev) => prev + 1);
           haptic.success();
           showToast(
             'success',
@@ -200,8 +212,10 @@ function SmartStoreScreen() {
             `"${data.product || 'Sản phẩm'}" đã thanh toán • Mời qua cổng`
           );
         } else if (isUnknown) {
+          setDismissedUnknownUid('');
           haptic.warning();
         } else {
+          setTotalLogCount((prev) => prev + 1);
           setAlertCount((prev) => prev + 1);
           haptic.error();
           const matched = productsRef.current.find(
@@ -246,18 +260,66 @@ function SmartStoreScreen() {
   const unpaidTotal = unpaidProducts.reduce((sum, item) => sum + (item.price || 0), 0);
   const totalRevenue = transactions.reduce((sum, tx) => sum + (tx.price || 0), 0);
 
-  const q = query.trim().toLowerCase();
-  const matches = (p: Product) =>
-    !q ||
-    p.name.toLowerCase().includes(q) ||
-    p.tagUid.toLowerCase().includes(q) ||
-    (p.category || '').toLowerCase().includes(q);
-  const visibleUnpaid = unpaidProducts.filter(matches);
-  const visiblePaid = paidProducts.filter(matches);
+  const normalizeSearchText = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .trim();
+
+  const isSubsequence = (needle: string, haystack: string) => {
+    if (needle.length < 2) return false;
+    let i = 0;
+    for (let j = 0; j < haystack.length && i < needle.length; j++) {
+      if (haystack[j] === needle[i]) i++;
+    }
+    return i === needle.length;
+  };
+
+  const matchesQuery = (p: Product, rawQuery: string) => {
+    const qNorm = normalizeSearchText(rawQuery);
+    if (!qNorm) return true;
+
+    const target = normalizeSearchText(
+      `${p.name} ${p.tagUid} ${p.tagLabel || ''} ${p.category || ''}`
+    );
+    const compactTarget = target.replace(/\s+/g, '');
+    const compactQ = qNorm.replace(/\s+/g, '');
+
+    if (target.includes(qNorm) || compactTarget.includes(compactQ)) {
+      return true;
+    }
+
+    const tokens = qNorm.split(/\s+/).filter(Boolean);
+    if (tokens.length > 1 && tokens.every((t) => target.includes(t))) {
+      return true;
+    }
+
+    const compactName = normalizeSearchText(p.name).replace(/\s+/g, '');
+    return compactQ.length >= 3 && isSubsequence(compactQ, compactName);
+  };
+
+  const visibleUnpaid = unpaidProducts.filter((p) => matchesQuery(p, unpaidQuery));
+  const visiblePaid = paidProducts.filter((p) => matchesQuery(p, paidQuery));
+  const activeQuery = activeTab === 'paid' ? paidQuery : unpaidQuery;
+  const setActiveQuery = activeTab === 'paid' ? setPaidQuery : setUnpaidQuery;
+  const seenSuggestionNames = new Set<string>();
+  const activeSuggestions = (activeTab === 'paid' ? visiblePaid : visibleUnpaid)
+    .filter((p) => {
+      const normName = normalizeSearchText(p.name);
+      if (!normName || normName === normalizeSearchText(activeQuery)) return false;
+      if (seenSuggestionNames.has(normName)) return false;
+      seenSuggestionNames.add(normName);
+      return true;
+    })
+    .slice(0, 5);
 
   const isGateOnline = gate.status === 'ONLINE';
   const hasUnknownChip =
     Boolean(gate.lastScannedUid) &&
+    gate.lastScannedUid.toUpperCase() !== dismissedUnknownUid.toUpperCase() &&
     !products.some((p) => p.tagUid.toUpperCase() === gate.lastScannedUid.toUpperCase());
 
   const temp = environment.temperature;
@@ -269,6 +331,7 @@ function SmartStoreScreen() {
   const changeTab = (tab: TabType) => {
     if (tab === activeTab) return;
     haptic.light();
+    setIsSearchFocused(false);
     animateLayout();
     setActiveTab(tab);
   };
@@ -566,11 +629,13 @@ function SmartStoreScreen() {
   };
 
   /* ------------------------------ Render ------------------------------ */
+  const unreadSecurityCount = Math.max(0, totalLogCount - Object.keys(readLogIds).length);
+
   const TABS: TabItem[] = [
     { key: 'unpaid', label: 'Chưa trả', icon: 'cart-outline', iconActive: 'cart', count: unpaidProducts.length },
     { key: 'paid', label: 'Đã trả', icon: 'bag-check-outline', iconActive: 'bag-check', count: paidProducts.length },
     { key: 'environment', label: 'Môi trường', icon: 'leaf-outline', iconActive: 'leaf', count: 0 },
-    { key: 'security', label: 'An ninh', icon: 'shield-outline', iconActive: 'shield-checkmark', count: alertCount },
+    { key: 'security', label: 'An ninh', icon: 'shield-outline', iconActive: 'shield-checkmark', count: unreadSecurityCount },
     { key: 'revenue', label: 'Doanh thu', icon: 'bar-chart-outline', iconActive: 'bar-chart', count: 0 },
   ];
 
@@ -594,25 +659,73 @@ function SmartStoreScreen() {
           hasUnknownChip={hasUnknownChip}
           lastScannedUid={gate.lastScannedUid}
           onRegisterChip={(uid) => openAddModal(uid)}
+          onDismissUnknownChip={() => setDismissedUnknownUid(gate.lastScannedUid)}
         />
 
-        {/* Thanh tìm kiếm (tab Chưa trả / Đã trả) */}
+        {/* Thanh tìm kiếm (tab Chưa trả / Đã trả - search mềm + gợi ý riêng mỗi tab) */}
         {(activeTab === 'unpaid' || activeTab === 'paid') && (
-          <View style={styles.searchBar}>
-            <Ionicons name="search" size={18} color={COLORS.inkMuted} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Tìm kiếm sản phẩm hoặc mã thẻ UID..."
-              placeholderTextColor={COLORS.inkMuted}
-              value={query}
-              onChangeText={setQuery}
-              autoCorrect={false}
-            />
-            {query ? (
-              <Pressable onPress={() => setQuery('')} hitSlop={10}>
-                <Ionicons name="close-circle" size={18} color={COLORS.inkMuted} />
-              </Pressable>
-            ) : null}
+          <View>
+            <View style={styles.searchBar}>
+              <Ionicons name="search" size={18} color={COLORS.inkMuted} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder={
+                  activeTab === 'paid'
+                    ? 'Tìm trong danh sách đã thanh toán...'
+                    : 'Tìm trong danh sách chưa thanh toán...'
+                }
+                placeholderTextColor={COLORS.inkMuted}
+                value={activeQuery}
+                onChangeText={(text) => {
+                  setActiveQuery(text);
+                  setIsSearchFocused(true);
+                }}
+                onFocus={() => setIsSearchFocused(true)}
+                onBlur={() => setTimeout(() => setIsSearchFocused(false), 150)}
+                autoCorrect={false}
+              />
+              {activeQuery ? (
+                <Pressable
+                  onPress={() => {
+                    setActiveQuery('');
+                    setIsSearchFocused(true);
+                  }}
+                  hitSlop={10}
+                >
+                  <Ionicons name="close-circle" size={18} color={COLORS.inkMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {isSearchFocused && activeQuery.trim().length > 0 && activeSuggestions.length > 0 && (
+              <View style={styles.searchSuggestionsBox}>
+                {activeSuggestions.map((item, idx) => (
+                  <Pressable
+                    key={item.id}
+                    style={[
+                      styles.searchSuggestionItem,
+                      idx === activeSuggestions.length - 1 && { borderBottomWidth: 0 },
+                    ]}
+                    onPress={() => {
+                      haptic.light();
+                      setActiveQuery(item.name);
+                      setIsSearchFocused(false);
+                      Keyboard.dismiss();
+                    }}
+                  >
+                    <Text style={styles.searchSuggestionIcon}>{item.icon || '🏷️'}</Text>
+                    <View style={styles.searchSuggestionTextWrap}>
+                      <Text style={styles.searchSuggestionTitle} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.searchSuggestionSub} numberOfLines={1}>
+                        {item.tagLabel} • {item.tagUid}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
         )}
 
@@ -620,7 +733,7 @@ function SmartStoreScreen() {
         {activeTab === 'unpaid' && (
           <UnpaidTab
             visibleUnpaid={visibleUnpaid}
-            query={query}
+            query={unpaidQuery}
             onEditProduct={openEditModal}
             onPayProduct={handlePayProduct}
             onSimulateGate={simulateGateScan}
@@ -632,7 +745,7 @@ function SmartStoreScreen() {
         {activeTab === 'paid' && (
           <PaidTab
             visiblePaid={visiblePaid}
-            query={query}
+            query={paidQuery}
             onEditProduct={openEditModal}
             onRefundProduct={handleRefundProduct}
             onSimulateGate={simulateGateScan}
@@ -662,8 +775,31 @@ function SmartStoreScreen() {
             onSendGate={sendGate}
             onClearLogs={() => {
               animateLayout();
+              setReadLogIds({});
+              setTotalLogCount(0);
               setAlertCount(0);
             }}
+            readLogIds={readLogIds}
+            onReadLog={(log) => {
+              if (readLogIds[log.id]) return;
+              haptic.light();
+              setReadLogIds((prev) => ({ ...prev, [log.id]: true }));
+              setAlertCount((prev) => Math.max(0, prev - 1));
+            }}
+            onReadAllLogs={async () => {
+              haptic.light();
+              const allIds = await fetchAllLogIds();
+              if (allIds.length > 0) {
+                const nextRead: Record<string, boolean> = {};
+                allIds.forEach((id) => {
+                  nextRead[id] = true;
+                });
+                setReadLogIds(nextRead);
+                setTotalLogCount(allIds.length);
+              }
+              setAlertCount(0);
+            }}
+            onTotalLogsChange={setTotalLogCount}
           />
         )}
 

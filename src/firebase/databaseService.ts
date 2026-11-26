@@ -345,6 +345,23 @@ export interface LogPageResult {
  * Tải dữ liệu nhật ký quét an ninh theo phân trang (mỗi trang mặc định 10 logs)
  * CHỈ tải đúng 10 logs của trang đang xem, không tải toàn bộ dữ liệu database.
  */
+export const fetchAllLogIds = async (): Promise<string[]> => {
+  try {
+    const res = await fetch(`${RTDB_URL}/logs.json?shallow=true`);
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return [];
+    return Object.keys(data);
+  } catch (error) {
+    console.error('Lỗi fetchAllLogIds:', error);
+    return [];
+  }
+};
+
+export const fetchTotalLogCount = async (): Promise<number> => {
+  const ids = await fetchAllLogIds();
+  return ids.length;
+};
+
 export const fetchLogPage = async (page: number = 1, pageSize: number = 10): Promise<LogPageResult> => {
   try {
     // 1. Lấy danh sách keys siêu nhẹ với shallow=true (chỉ lấy danh sách ID, không tải payload dữ liệu)
