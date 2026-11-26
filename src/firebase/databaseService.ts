@@ -489,6 +489,31 @@ export const pushTransaction = async (tx: Omit<Transaction, 'id'>): Promise<bool
 };
 
 /**
+ * Thanh toán đồng thời (atomic multi-path PATCH tại gốc RTDB):
+ * Cập nhật isPaid = true và ghi transaction trong cùng 1 request duy nhất.
+ */
+export const payProductAndRecordTransaction = async (
+  productId: string,
+  tx: Omit<Transaction, 'id'>
+): Promise<boolean> => {
+  try {
+    const txKey = `tx_${productId}_${Date.now()}`;
+    const res = await fetch(`${RTDB_URL}/.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        [`products/prod_${productId}/isPaid`]: true,
+        [`transactions/${txKey}`]: tx,
+      }),
+    });
+    return res.ok;
+  } catch (error) {
+    console.error('Lỗi PATCH thanh toán atomic Firebase:', error);
+    return false;
+  }
+};
+
+/**
  * Xóa toàn bộ lịch sử doanh thu (reset ca/ngày mới)
  */
 export const clearTransactions = async (): Promise<boolean> => {

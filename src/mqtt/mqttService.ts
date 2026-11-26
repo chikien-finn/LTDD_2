@@ -169,8 +169,8 @@ class MqttService {
     }, delayMs);
   }
 
-  // Gửi lệnh điều khiển cổng / test / đồng bộ xuống ESP32
-  sendGateCommand(cmd: 'OPEN' | 'CLOSE' | 'ALERT' | 'PASS' | 'SYNC') {
+  // Gửi lệnh điều khiển cổng / test / đồng bộ / thông báo thanh toán xuống ESP32
+  sendGateCommand(cmd: 'OPEN' | 'CLOSE' | 'ALERT' | 'PASS' | 'SYNC' | (string & {})) {
     if (!this.client || !this.client.isConnected()) {
       return false;
     }

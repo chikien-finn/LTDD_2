@@ -12,7 +12,7 @@ export type ProductCardProps = {
   mode: 'unpaid' | 'paid';
   onEdit: () => void;
   onPrimary: () => void;
-  onSecondary: () => void;
+  onSecondary?: () => void;
   onDelete: () => void;
 };
 
@@ -92,26 +92,22 @@ export function ProductCard({
       {/* Hành động */}
       <View style={styles.cardActions}>
         {isPaid ? (
-          <>
-            <ScalePress style={[styles.actionBtn, styles.actionAmber]} onPress={onPrimary}>
-              <Ionicons name="arrow-undo-outline" size={15} color={COLORS.inkSoft} />
-              <Text style={[styles.actionText, styles.actionTextMuted]} numberOfLines={1}>Hủy thanh toán</Text>
-            </ScalePress>
-            <ScalePress style={[styles.actionBtn, styles.actionSage]} onPress={onSecondary}>
-              <Ionicons name="scan-outline" size={15} color={COLORS.sage} />
-              <Text style={[styles.actionText, styles.actionTextSage]} numberOfLines={1}>Test qua cổng</Text>
-            </ScalePress>
-          </>
+          <ScalePress style={[styles.actionBtn, styles.actionAmber]} onPress={onPrimary}>
+            <Ionicons name="arrow-undo-outline" size={15} color={COLORS.inkSoft} />
+            <Text style={[styles.actionText, styles.actionTextMuted]} numberOfLines={1}>Đặt lại (Reset)</Text>
+          </ScalePress>
         ) : (
           <>
             <ScalePress style={[styles.actionBtn, styles.actionPrimary]} onPress={onPrimary}>
               <Ionicons name="card-outline" size={15} color="#FFFFFF" />
               <Text style={[styles.actionText, styles.actionTextWhite]} numberOfLines={1}>Thanh toán</Text>
             </ScalePress>
-            <ScalePress style={[styles.actionBtn, styles.actionRose]} onPress={onSecondary}>
-              <Ionicons name="warning-outline" size={15} color={COLORS.rose} />
-              <Text style={[styles.actionText, styles.actionTextRose]} numberOfLines={1}>Test vi phạm</Text>
-            </ScalePress>
+            {onSecondary && (
+              <ScalePress style={[styles.actionBtn, styles.actionRose]} onPress={onSecondary}>
+                <Ionicons name="warning-outline" size={15} color={COLORS.rose} />
+                <Text style={[styles.actionText, styles.actionTextRose]} numberOfLines={1}>Test vi phạm</Text>
+              </ScalePress>
+            )}
           </>
         )}
       </View>

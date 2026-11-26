@@ -10,7 +10,6 @@ type PaidTabProps = {
   query: string;
   onEditProduct: (item: Product) => void;
   onRefundProduct: (item: Product) => void;
-  onSimulateGate: (item: Product) => void;
   onDeleteProduct: (item: Product) => void;
 };
 
@@ -19,7 +18,6 @@ export function PaidTab({
   query,
   onEditProduct,
   onRefundProduct,
-  onSimulateGate,
   onDeleteProduct,
 }: PaidTabProps) {
   const q = query.trim().toLowerCase();
@@ -50,7 +48,6 @@ export function PaidTab({
             mode="paid"
             onEdit={() => onEditProduct(item)}
             onPrimary={() => onRefundProduct(item)}
-            onSecondary={() => onSimulateGate(item)}
             onDelete={() => onDeleteProduct(item)}
           />
         ))

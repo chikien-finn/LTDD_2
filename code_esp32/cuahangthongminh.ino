@@ -25,8 +25,6 @@
 #include <Adafruit_SSD1306.h>
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
-#include <IRrecv.h>
-#include <IRutils.h>
 #include "DHT.h"
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
@@ -85,17 +83,14 @@ DHT dht(DHTPIN, DHTTYPE);
 #define SERVO_CLOSE_ANGLE   0
 Servo gateServo;
 
-// Cảm biến thu hồng ngoại (IR Receiver Remote) - GPIO 35 (Input Only)
-const uint16_t IR_RECV_PIN = 35;
-IRrecv irrecv(IR_RECV_PIN);
-decode_results irResults;
-
 // ---------------------- BIEN HE THONG ----------------------
-int currentServoPos = 0;
-bool isGateOpen = false;      // Trang thai barrier: true = Mo, false = Dong
-bool isGateLocked = false;    // Khoa an ninh: true = Phat hien chua thanh toan (cho lenh tu App moi mo lai)
+int currentServoPos = SERVO_OPEN_ANGLE;
+bool isGateOpen = true;       // Che do thuong mo: mac dinh MO (100 do)
+bool isGateLocked = false;    // Khoa an ninh: true = Phat hien chua thanh toan (cho lenh OPEN tu App moi mo lai)
 unsigned long lastHeartbeat = 0;
 unsigned long lastDhtTime = 0;
+float lastDhtTemp = NAN;
+float lastDhtHum = NAN;
 unsigned long lastWifiRetry = 0;
 unsigned long lastMqttRetry = 0;
 const unsigned long DHT_INTERVAL = 2000;
@@ -107,6 +102,8 @@ unsigned long autoCloseAt = 0;
 unsigned long oledResetAt = 0;
 unsigned long servoDetachAt = 0;
 Ticker buzzerOffTicker;
+volatile bool isBuzzerAlerting = false;
+String lastOledSignature = "";
 
 // Giu ket noi TLS Keep-Alive voi Firebase de tra cuu nhanh
 WiFiClientSecure fbClient;
@@ -143,9 +140,11 @@ void enqueueLog(String productName, String uid, String status, String message) {
 
 void stopBuzzerCallback() {
   digitalWrite(BUZZER_PIN, LOW);
+  isBuzzerAlerting = false;
 }
 
 void startBuzzerAlertNonBlocking() {
+  isBuzzerAlerting = true;
   digitalWrite(BUZZER_PIN, HIGH);
   buzzerOffTicker.detach();
   buzzerOffTicker.once_ms(2000, stopBuzzerCallback); // Ngat coi dung 2 giay bang Timer he thong
@@ -153,8 +152,12 @@ void startBuzzerAlertNonBlocking() {
 
 // Khai báo hàm
 String getFormattedTime();
+void renderOledScreen(String top, String mid, String bot, String signature);
+void showOledBoot();
 void showOledDefault();
-void showOledMessage(String title, String line1, String line2, String line3);
+void showOledAlarm();
+void showOledClosed();
+void showOledPaidSuccess(String prodName, String priceStr);
 void soundBuzzerPass();
 void soundBuzzerAlert();
 void soundBuzzerUnknown();
@@ -172,7 +175,6 @@ void mqttCallback(char* topic, byte* payload, unsigned int length);
 void rotateServoSmooth(int targetAngle);
 void openBarrierGate();
 void closeBarrierGate();
-void handleRemoteCommand(uint64_t rawCode, String hexCode);
 
 // ==============================================================================
 // SETUP: KHOI TAO HE THONG
@@ -202,11 +204,14 @@ void setup() {
 
   // 2. OLED
   Wire.begin(21, 22);
+  delay(100);
   if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     display.clearDisplay();
     display.setTextColor(WHITE);
-    showOledMessage("SMART STORE", "KHOI TAO HE THONG", "Dang ket noi...", "Xin cho giay lat");
+    showOledBoot();
     Serial.println("[TEST 2/6] OLED: OK (0x3C)");
+  } else {
+    Serial.println("[TEST 2/6] OLED: LOI! Khong tim thay man hinh I2C (0x3C) -> Kiem tra day SDA(21), SCL(22), VCC, GND!");
   }
 
   // 3. RFID
@@ -227,22 +232,20 @@ void setup() {
   dht.begin();
   Serial.println("[TEST 4/6] DHT22: OK (GPIO 13)");
 
-  // 5. Servo SG90 (Barrier Gate)
+  // 5. Servo SG90 (Barrier Gate - Che do thuong mo 100 do)
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
   ESP32PWM::allocateTimer(3);
   gateServo.setPeriodHertz(50);
   gateServo.attach(SERVO_PIN, 500, 2400);
-  gateServo.write(SERVO_CLOSE_ANGLE);
+  gateServo.write(SERVO_OPEN_ANGLE);
+  currentServoPos = SERVO_OPEN_ANGLE;
+  isGateOpen = true;
   delay(200);
-  gateServo.detach(); // Ngắt xung giữ ngay để chống sụt nguồn gây Brownout!
-  Serial.println("[TEST 5/7] Servo Barrier: SAN SANG (GPIO 25)");
+  gateServo.detach(); // Ngat xung giu ngay de chong sut nguon gay Brownout!
+  Serial.println("[TEST 5/6] Servo Barrier: SAN SANG - THUONG MO 100 DO (GPIO 25)");
 
-  // 6. Mat thu hong ngoai IR Remote (GPIO 35)
-  irrecv.enableIRIn();
-  Serial.println("[TEST 6/7] Mat thu hong ngoai IR Remote: SAN SANG (GPIO 35)");
-
-  // 7. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS gan sau khi ket noi WiFi)
+  // 6. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS gan sau khi ket noi WiFi)
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(512);
 
@@ -303,35 +306,6 @@ void closeBarrierGate() {
 }
 
 // ==============================================================================
-// XỬ LÝ LỆNH TỪ REMOTE HỒNG NGOẠI (IR REMOTE - GPIO 35)
-// ==============================================================================
-void handleRemoteCommand(uint64_t rawCode, String hexCode) {
-  // Chống dội phím nhanh: 400ms (cho phép bấm ăn ngay, không phải đợi lâu)
-  static unsigned long lastRemoteActionTime = 0;
-  if (millis() - lastRemoteActionTime < 400) return;
-  lastRemoteActionTime = millis();
-
-  Serial.println("\n--------------------------------------------------");
-  Serial.printf("[IR REMOTE] Bấm Remote! Mã: 0x%s\n", hexCode.c_str());
-
-  // Kêu bíp nhẹ xác nhận ngay lập tức
-  soundBuzzerPass();
-
-  // Đảo trạng thái: Đang đóng thì MỞ, đang mở thì ĐÓNG (không dùng delay làm đứng chip)
-  if (!isGateOpen) {
-    Serial.println("[IR REMOTE] -> MỞ CỔNG BARRIER");
-    isGateLocked = false;
-    openBarrierGate();
-    showOledMessage("REMOTE DIEU KHIEN", "MO CONG BARRIER", "Xin moi qua...", "");
-  } else {
-    Serial.println("[IR REMOTE] -> ĐÓNG CỔNG BARRIER");
-    closeBarrierGate();
-    isGateLocked = false;
-    showOledMessage("REMOTE DIEU KHIEN", "DONG CONG BARRIER", "Da dong cua", "");
-  }
-}
-
-// ==============================================================================
 // XỬ LÝ NHẬN LỆNH TỪ MQTTX / APP (Topic: cua_hang_IOT/gate/command)
 // ==============================================================================
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
@@ -345,12 +319,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
   if (String(topic) == topic_command) {
     if (message.equalsIgnoreCase("OPEN")) {
-      Serial.println("[MQTT / APP] -> Lenh tu App: MO CONG BARRIER (Mo luon, mo khoa an ninh)");
+      Serial.println("[MQTT / APP] -> Lenh tu App: MO CONG BARRIER (Mo mai, tat bao dong)");
       autoCloseAt = 0;
       oledResetAt = 0;
       isGateLocked = false;
+      buzzerOffTicker.detach();
+      digitalWrite(BUZZER_PIN, LOW);
+      isBuzzerAlerting = false;
       openBarrierGate();
-      showOledMessage("APP DIEU KHIEN", "MO CUA LIEN TUC", "Xin moi qua...", "");
+      showOledDefault();
       soundBuzzerPass();
     } else if (message.equalsIgnoreCase("CLOSE")) {
       Serial.println("[MQTT / APP] -> Lenh tu App: DONG CONG BARRIER");
@@ -364,22 +341,27 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       lastAlertCmd = millis();
       Serial.println("[MQTT / APP] -> Test vi pham tu App: DONG CONG & HU COI!");
       autoCloseAt = 0;
+      oledResetAt = 0;
+      isGateLocked = true;
       closeBarrierGate();
-      showOledMessage("! CANH BAO !", "TEST VI PHAM", "CHUA THANH TOAN!", "COI DANG BAO DONG");
+      showOledAlarm();
       startBuzzerAlertNonBlocking();
-      oledResetAt = millis() + 2000;
-    } else if (message.equalsIgnoreCase("PASS")) {
-      Serial.println("[MQTT / APP] -> Test qua cong tu App: MO CONG 3S!");
-      showOledMessage("DA THANH TOAN", "TEST QUA CONG", "XIN CAM ON!", "MO CONG BARRIER");
-      soundBuzzerPass();
-      if (!isGateOpen) {
-        openBarrierGate();
-      }
-      autoCloseAt = millis() + 3000;
-      oledResetAt = millis() + 3200;
     } else if (message.equalsIgnoreCase("SYNC")) {
       Serial.println("[MQTT / APP] -> Nhan lenh SYNC: Dong bo lai danh sach san pham!");
       needProductsSync = true;
+    } else if (message.startsWith("PAID|")) {
+      if (isBuzzerAlerting || isGateLocked) {
+        Serial.println("[MQTT / APP] -> Nhan PAID nhung he thong dang bao dong, giu nguyen man hinh canh bao.");
+      } else {
+        int secondSep = message.indexOf('|', 5);
+        String prodName = (secondSep > 5) ? message.substring(5, secondSep) : message.substring(5);
+        String priceStr = (secondSep > 5) ? message.substring(secondSep + 1) : "";
+        prodName.trim();
+        priceStr.trim();
+        Serial.printf("[MQTT / APP] -> Thanh toan thanh cong: %s - %s\n", prodName.c_str(), priceStr.c_str());
+        showOledPaidSuccess(prodName, priceStr);
+        oledResetAt = millis() + 4000;
+      }
     }
   }
 }
@@ -498,10 +480,8 @@ void connectToWiFi() {
 
     if (isMqttServerResolved) {
       connectMQTT();
-      showOledMessage("SMART STORE", "WiFi: OK!", "MQTT: OK!", "SAN SANG");
     } else {
       Serial.println("[mDNS] Canh bao: Chua tim thay IP may tinh, he thong se tu retry trong nen.");
-      showOledMessage("SMART STORE", "WiFi: OK!", "mDNS: DANG TIM", "Xin cho...");
     }
 
     soundBuzzerPass();
@@ -509,7 +489,6 @@ void connectToWiFi() {
     refreshProductsCache();
   } else {
     Serial.println("\n >>> WIFI: CHUA KET NOI DUOC! Kiem tra lai ten/mat khau.");
-    showOledMessage("CANH BAO", "WiFi: CHUA NOI", "Kiem tra Router", "");
   }
 }
 
@@ -577,7 +556,12 @@ void loop() {
     float h = dht.readHumidity();
 
     if (!isnan(t) && !isnan(h)) {
+      lastDhtTemp = t;
+      lastDhtHum = h;
       Serial.printf("[DHT] Temp: %.1f C | Hum: %.1f %%\n", t, h);
+      if (oledResetAt == 0 && !isGateLocked && !isBuzzerAlerting && isGateOpen) {
+        showOledDefault(); // Chi ve lai khi nhiet do/do am thay doi (chong nhap nhay)
+      }
       if (WiFi.status() == WL_CONNECTED) {
         // 1. Ban ngay len MQTT (sieu nhanh, 1ms, App nhan realtime moi 2 giay)
         sendDhtToMqtt(t, h);
@@ -594,17 +578,6 @@ void loop() {
         }
       }
     }
-  }
-
-  // Doc tin hieu tu Remote hong ngoai (GPIO 35)
-  if (irrecv.decode(&irResults)) {
-    // Chặn hoàn toàn nhiễu ánh sáng phòng/bóng đèn (chỉ nhận khi có giao thức remote thật)
-    if (irResults.decode_type != UNKNOWN && irResults.bits >= 12 && irResults.value != 0 && irResults.value != 0xFFFFFFFFFFFFFFFF) {
-      String hexCode = uint64ToString(irResults.value, HEX);
-      hexCode.toUpperCase();
-      handleRemoteCommand(irResults.value, hexCode);
-    }
-    irrecv.resume(); // Tiep tuc nhan tin hieu tiep theo
   }
 
   // Dong bo cache san pham & day log nen (chi chay khi ngung quet the > 450ms de khong chan quet lien tuc)
@@ -685,20 +658,14 @@ bool refreshProductsCache() {
 // XU LY QUET THE
 // ==============================================================================
 void handleCardScanned(String uid) {
-  if (WiFi.status() != WL_CONNECTED) {
-    showOledMessage("LOI HE THONG", "Khong co WiFi", "UID: " + uid, "");
-    soundBuzzerAlert();
-    closeBarrierGate();
-    return;
-  }
-
-  // Neu chua co cache (vi du luc boot mat mang), tai truc tiep 1 lan
+  // Uu tien tra cuu trong RAM cache ke ca khi mat ket noi Wi-Fi
   if (cachedProductsJson.length() == 0) {
-    showOledMessage("DANG KIEM TRA", "UID: " + uid, "Tai du lieu...", "");
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println(" -> [LOI] Mat WiFi va chua co cache DB!");
+      return;
+    }
     if (!refreshProductsCache()) {
-      showOledMessage("LOI KET NOI", "Khong tai duoc DB", "Thu lai sau", "");
-      closeBarrierGate();
-      oledResetAt = millis() + 2000;
+      Serial.println(" -> [LOI] Khong tai duoc DB tu Firebase!");
       return;
     }
   }
@@ -707,8 +674,6 @@ void handleCardScanned(String uid) {
   DeserializationError jsonErr = deserializeJson(doc, cachedProductsJson);
   if (jsonErr) {
     Serial.println(" -> Loi parse JSON cache: " + String(jsonErr.c_str()));
-    showOledMessage("LOI DU LIEU", "JSON khong hop le", "Thu lai sau", "");
-    oledResetAt = millis() + 2000;
     return;
   }
 
@@ -728,51 +693,34 @@ void handleCardScanned(String uid) {
       Serial.println(" -> Tim thay: " + prodName + " | Thanh toan: " + (isPaid ? "DA THANH TOAN" : "CHUA THANH TOAN"));
 
       if (isPaid) {
-        // Đã thanh toán -> tự mở khóa an ninh (nếu trước đó bị khóa) và cho qua
-        isGateLocked = false;
-        if (isGateOpen) {
-          Serial.println(" -> Cua da mo san: Keu tieng bip xac nhan, KHONG xoay lai servo!");
-          sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
-          showOledMessage("DA THANH TOAN", prodName, "CUA DA MO SAN", "XIN MOI QUA!");
-          soundBuzzerPass();
-          enqueueLog(prodName, uid, "PASS", "DA THANH TOAN (CUA DANG MO)");
-        } else {
-          Serial.println(" -> Cua dang dong: Mo cong 3s cho khach qua roi tu dong!");
-          sendRfidToMqtt(uid, prodName, "PAID", "DA THANH TOAN - CHO PHEP QUA");
-          showOledMessage("DA THANH TOAN", prodName, "XIN CAM ON!", "MO CONG BARRIER");
-          soundBuzzerPass();
-          openBarrierGate();
-          enqueueLog(prodName, uid, "PASS", "DA THANH TOAN");
-
-          autoCloseAt = millis() + 3000;
-          oledResetAt = millis() + 3200;
-        }
+        // Che do thuong mo: Da thanh toan -> giu im lang, giu nguyen man hinh OLED & trang thai cong
+        Serial.println(" -> [DA THANH TOAN] Giu im lang, giu nguyen trang thai cong & OLED.");
       } else {
-        // CHƯA THANH TOÁN -> ĐÓNG CỬA, BẮN MQTT NGAY LẬP TỨC VỀ APP RỒI MỚI HÚ CÒI & XẾP HÀNG GHI FIREBASE!
-        Serial.println(" -> CANH BAO: CHUA THANH TOAN! DONG CUA VA KHOA CONG, CHO LENH TU APP!");
+        // CHUA THANH TOAN -> DONG SAP CONG (0 do), HU COI BAO DONG, GIU CUNG OLED CANH BAO
+        Serial.println(" -> CANH BAO: CHUA THANH TOAN! DONG SAP CONG & HU COI!");
         autoCloseAt = 0;
+        oledResetAt = 0; // Giu cung man hinh bao dong cho toi khi nhan lenh OPEN
         closeBarrierGate();
-        isGateLocked = true; // KHÓA CỔNG
+        isGateLocked = true;
         sendRfidToMqtt(uid, prodName, "ALERT", "CANH BAO: CHUA THANH TOAN! KHOA CONG");
 
-        showOledMessage("! CANH BAO !", prodName, "CHUA THANH TOAN!", "DA KHOA CONG!");
+        showOledAlarm();
         startBuzzerAlertNonBlocking();
 
         enqueueLog(prodName, uid, "ALERT", "CANH BAO: CHUA THANH TOAN! DA KHOA CONG");
-        oledResetAt = millis() + 2000;
       }
       break;
     }
   }
 
   if (!found) {
-    Serial.println(" -> THE CHUA DANG KY / CHUA DUOC XU LY! Cho dang ky tren App.");
+    Serial.println(" -> THE CHUA DANG KY / CHUA DUOC XU LY! Gui UID len App.");
     sendRfidToMqtt(uid, "The chua dang ky", "UNKNOWN", "THE CHUA DUOC XU LY - CHUA DANG KY");
 
-    showOledMessage("CHUA DANG KY", "UID: " + uid, "Chua duoc xu ly", "Mo App de them!");
-    soundBuzzerUnknown();
-
-    oledResetAt = millis() + 2000;
+    // Khong keu neu dang bao dong de tranh tat coi hu, khong ghi de man hinh bao dong
+    if (!isBuzzerAlerting && !isGateLocked) {
+      soundBuzzerUnknown();
+    }
   }
 }
 
@@ -860,38 +808,71 @@ void sendDhtToFirebase(float temp, float hum) {
 }
 
 // ==============================================================================
-// OLED
+// OLED (HUONG VE KHACH HANG - CHONG NHAP NHAY)
 // ==============================================================================
-void showOledDefault() {
+void renderOledScreen(String top, String mid, String bot, String signature) {
+  if (signature == lastOledSignature) return;
+  lastOledSignature = signature;
+
   display.clearDisplay();
+  display.setTextColor(WHITE);
+  display.setTextWrap(true);
+
   display.setTextSize(1);
   display.setCursor(0, 0);
-  display.println("--- SMART STORE ---");
-  display.println("");
-  display.println("CONG AN NINH IOT");
-  if (isGateLocked) {
-    display.println("Trang thai: KHOA (CHO APP)");
-    display.println("Barrier: DANG KHOA DONG");
-  } else if (isGateOpen) {
-    display.println("Trang thai: MO SAN SANG");
-    display.println("Barrier: DANG MO");
-  } else {
-    display.println("Trang thai: SAN SANG");
-    display.println("Barrier: DANG DONG");
-  }
+  display.println(top);
+
+  display.setTextSize(2);
+  display.setCursor(0, 16);
+  display.println(mid);
+
+  display.setTextSize(1);
+  display.setCursor(0, 52);
+  display.println(bot);
+
   display.display();
 }
 
-void showOledMessage(String title, String line1, String line2, String line3) {
-  display.clearDisplay();
-  display.setTextSize(1);
-  display.setCursor(0, 0);
-  display.println("[" + title + "]");
-  display.println("--------------------");
-  display.println(line1);
-  display.println(line2);
-  display.println(line3);
-  display.display();
+void showOledBoot() {
+  renderOledScreen("SMART STORE", "DANG KHOI", "DONG...", "BOOT");
+}
+
+void showOledAlarm() {
+  renderOledScreen("!!! CANH BAO !!!", "CHUA TRA TIEN", "Vui long gap NV", "ALARM");
+}
+
+void showOledClosed() {
+  renderOledScreen("SMART STORE", "CUA DANG DONG", "Vui long cho...", "CLOSED");
+}
+
+void showOledDefault() {
+  if (isGateLocked || isBuzzerAlerting) {
+    showOledAlarm();
+    return;
+  }
+  if (!isGateOpen) {
+    showOledClosed();
+    return;
+  }
+
+  String dhtLine = "--.-C | --%";
+  if (!isnan(lastDhtTemp) && !isnan(lastDhtHum)) {
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%.1fC | %.0f%%", lastDhtTemp, lastDhtHum);
+    dhtLine = String(buf);
+  }
+  renderOledScreen("SMART STORE", "XIN CHAO!", dhtLine, "OPEN|" + dhtLine);
+}
+
+void showOledPaidSuccess(String prodName, String priceStr) {
+  String summary = prodName;
+  if (priceStr.length() > 0) {
+    summary += " - " + priceStr;
+  }
+  if (summary.length() > 21) {
+    summary = summary.substring(0, 21);
+  }
+  renderOledScreen("DA THANH TOAN", "CAM ON!", summary, "PAID|" + summary);
 }
 
 // ==============================================================================
@@ -899,6 +880,7 @@ void showOledMessage(String title, String line1, String line2, String line3) {
 // ==============================================================================
 void soundBuzzerPass() {
   buzzerOffTicker.detach();
+  isBuzzerAlerting = false;
   digitalWrite(BUZZER_PIN, HIGH);
   delay(120);
   digitalWrite(BUZZER_PIN, LOW);
@@ -909,6 +891,7 @@ void soundBuzzerAlert() {
 }
 
 void soundBuzzerUnknown() {
+  if (isBuzzerAlerting) return;
   buzzerOffTicker.detach();
   digitalWrite(BUZZER_PIN, HIGH);
   delay(80);

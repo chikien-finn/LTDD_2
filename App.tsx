@@ -23,7 +23,7 @@ import {
   DEFAULT_PRODUCTS,
   subscribeProducts,
   subscribeTransactions,
-  pushTransaction,
+  payProductAndRecordTransaction,
   clearTransactions,
   updateProductPayment,
   updateProductInfo,
@@ -206,11 +206,6 @@ function SmartStoreScreen() {
         if (isPaid) {
           setTotalLogCount((prev) => prev + 1);
           haptic.success();
-          showToast(
-            'success',
-            'Cảm ơn đã mua hàng!',
-            `"${data.product || 'Sản phẩm'}" đã thanh toán • Mời qua cổng`
-          );
         } else if (isUnknown) {
           setDismissedUnknownUid('');
           haptic.warning();
@@ -260,14 +255,16 @@ function SmartStoreScreen() {
   const unpaidTotal = unpaidProducts.reduce((sum, item) => sum + (item.price || 0), 0);
   const totalRevenue = transactions.reduce((sum, tx) => sum + (tx.price || 0), 0);
 
-  const normalizeSearchText = (text: string) =>
+  const toAsciiNoAccent = (text: string) =>
     text
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/đ/g, 'd')
       .replace(/Đ/g, 'D')
-      .toLowerCase()
       .trim();
+
+  const normalizeSearchText = (text: string) =>
+    toAsciiNoAccent(text).toLowerCase();
 
   const isSubsequence = (needle: string, haystack: string) => {
     if (needle.length < 2) return false;
@@ -356,20 +353,24 @@ function SmartStoreScreen() {
     animateLayout();
     const updatedProducts = products.map((p) => (p.id === item.id ? { ...p, isPaid: true } : p));
     setProducts(updatedProducts);
-    const ok = await updateProductPayment(item.id, true);
+
+    const now = new Date();
+    const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')} ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+    const ok = await payProductAndRecordTransaction(item.id, {
+      productId: item.id,
+      productName: item.name,
+      price: item.price || 0,
+      tagLabel: item.tagLabel,
+      icon: item.icon || '👕',
+      time: timeStr,
+      timestamp: Date.now(),
+    });
+
     if (ok) {
       mqttService.sendGateCommand('SYNC');
-      const now = new Date();
-      const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')} ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}`;
-      await pushTransaction({
-        productId: item.id,
-        productName: item.name,
-        price: item.price || 0,
-        tagLabel: item.tagLabel,
-        icon: item.icon || '👕',
-        time: timeStr,
-        timestamp: Date.now(),
-      });
+      const asciiName = toAsciiNoAccent(item.name).replace(/\|/g, ' ');
+      const priceStr = `${item.price || 0}d`;
+      mqttService.sendGateCommand(`PAID|${asciiName}|${priceStr}`);
       const newRevenue = totalRevenue + (item.price || 0);
       haptic.success();
       showToast(
@@ -521,39 +522,26 @@ function SmartStoreScreen() {
 
   const simulateGateScan = async (product: Product) => {
     const timeStr = new Date().toTimeString().split(' ')[0];
-    const isSuccess = product.isPaid;
-
     const logEntry = {
       time: timeStr,
       productName: product.name,
       tagUid: product.tagUid,
-      status: isSuccess ? ('PASS' as const) : ('ALERT' as const),
-      message: isSuccess
-        ? 'ĐÃ THANH TOÁN - Cho phép qua cổng'
-        : 'CẢNH BÁO: CHƯA THANH TOÁN! Kích hoạt còi báo động',
+      status: 'ALERT' as const,
+      message: 'CẢNH BÁO: CHƯA THANH TOÁN! Kích hoạt còi báo động',
     };
 
-    if (!isSuccess) {
-      setAlertCount((prev) => prev + 1);
-    }
-
-    mqttService.sendGateCommand(isSuccess ? 'PASS' : 'ALERT');
-
-    if (isSuccess) {
-      haptic.success();
-      showToast('success', 'Cổng an toàn', `${product.name} • OLED hiển thị "Cảm ơn"`);
-    } else {
-      haptic.error();
-      showToast('error', 'Cảnh báo báo động!', `${product.name} chưa thanh toán • Còi Buzzer hú`);
-      setTheftAlert({
-        visible: true,
-        productName: product.name,
-        tagUid: product.tagUid,
-        time: timeStr,
-        price: product.price,
-        productId: product.id,
-      });
-    }
+    setAlertCount((prev) => prev + 1);
+    mqttService.sendGateCommand('ALERT');
+    haptic.error();
+    showToast('error', 'Cảnh báo báo động!', `${product.name} chưa thanh toán • Còi Buzzer hú`);
+    setTheftAlert({
+      visible: true,
+      productName: product.name,
+      tagUid: product.tagUid,
+      time: timeStr,
+      price: product.price,
+      productId: product.id,
+    });
     await pushSecurityLog(logEntry);
   };
 
@@ -748,7 +736,6 @@ function SmartStoreScreen() {
             query={paidQuery}
             onEditProduct={openEditModal}
             onRefundProduct={handleRefundProduct}
-            onSimulateGate={simulateGateScan}
             onDeleteProduct={handleDeleteProduct}
           />
         )}
