@@ -28,6 +28,7 @@ MỤC LỤC:
 - 01 Màn hình OLED 0.96 inch giao tiếp I2C (SSD1306, 128x64).
 - 01 Còi báo động Buzzer.
 - 01 Đèn LED xanh + 01 điện trở hạn dòng 220-330 Ohm (báo thanh toán thành công).
+- 01 Đèn LED đỏ + 01 điện trở hạn dòng 220-330 Ohm (báo động mất đồ).
 - 01 Cảm biến nhiệt độ & độ ẩm DHT22.
 - Dây cắm Dupont và cáp nạp USB kết nối máy tính.
 
@@ -67,7 +68,11 @@ E. Đèn LED Xanh (Báo thanh toán thành công) -> ESP32:
    + Chân dài (+) ---> Điện trở 220-330 Ohm ---> GPIO 26
    + Chân ngắn (-) ---> GND
 
-F. Cảm biến Nhiệt ẩm DHT22 -> ESP32:
+F. Đèn LED Đỏ (Báo động mất đồ) -> ESP32:
+   + Chân dài (+) ---> Điện trở 220-330 Ohm ---> GPIO 27
+   + Chân ngắn (-) ---> GND
+
+G. Cảm biến Nhiệt ẩm DHT22 -> ESP32:
    + Chân VCC  ---> 3.3V (hoặc 5V)
    + Chân DATA ---> GPIO 13
    + Chân GND  ---> GND
@@ -134,12 +139,12 @@ B. Cấu trúc dữ liệu trên Firebase RTDB:
 --------------------------------------------------------------------------------
 A. Logic Cổng An Ninh (Chế độ Thường Mở - Chế độ B):
    - Khi khởi động: Servo quay về góc mở 100 độ (isGateOpen = true), LED xanh
-     chớp 300ms để kiểm tra phần cứng.
+     và LED đỏ cùng chớp 300ms để kiểm tra phần cứng.
    - Quét thẻ ĐÃ THANH TOÁN (isPaid = true): ESP32 giữ im lặng (chỉ in Serial),
      không tự đóng/mở cổng, không tắt báo động nếu cổng đang bị khóa.
    - Quét thẻ CHƯA THANH TOÁN (isPaid = false):
      + Đóng sập cổng (0 độ), khóa an ninh (isGateLocked = true).
-     + Hú còi Buzzer 2 giây (non-blocking Ticker).
+     + Hú còi Buzzer 2 giây (non-blocking Ticker) và bật LED đỏ (GPIO 27) 3 giây.
      + Bắn cảnh báo MQTT lên App (hiện Modal báo động trộm) & lưu log Firebase.
    - Quét thẻ LẠ (chưa đăng ký):
      + Gửi UID qua MQTT lên App để hiện banner "Phát hiện chip RFID mới"

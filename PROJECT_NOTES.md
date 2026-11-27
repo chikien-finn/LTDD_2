@@ -6,19 +6,21 @@
 | Phân vùng chức năng | File / Thư mục sở hữu | Nội dung quản lý |
 | :--- | :--- | :--- |
 | **1. Giao diện Mobile App (UI/UX)** | `App.tsx`<br>`src/screens/`<br>`src/components/`<br>`src/styles/` | Phân tách module: 5 màn hình tab (`UnpaidTab`, `PaidTab`, `EnvironmentTab`, `SecurityTab`, `RevenueTab`), các component con (`ProductCard`, `TopBar`, `BottomNav`, `TheftAlertModal`...), folder style riêng (`src/styles/`) |
-| **2. Firebase Realtime Database** | `src/firebase/config.ts`<br>`src/firebase/databaseService.ts` | Khởi tạo kết nối DB, CRUD sản phẩm (`/products`), lắng nghe trạng thái cổng (`/gate`), môi trường (`/environment`), lưu log an ninh (`/logs`) |
-| **3. MQTT Client trên App** | `src/mqtt/mqttService.ts` | Kết nối WebSocket tới broker (`paho-mqtt`), lắng nghe/phát sự kiện thẻ RFID, trạng thái cổng, cảm biến |
-| **4. MQTT Broker nội bộ (PC)** | `backend/broker.js` | Server Aedes: TCP port 1883 (ESP32 / MQTTX), WebSocket port 8000 (App), tự động lấy IPv4 LAN |
-| **5. Code IoT (ESP32)** | `code_esp32/cuahangthongminh.ino`<br>`platformio.ini` | Code C++ nạp ESP32: RFID RC522, OLED SSD1306, Servo SG90, Cảm biến DHT22, Mắt thu hồng ngoại IR Remote (GPIO 35), kết nối WiFi, gửi Firebase REST & MQTT, mDNS |
+| **2. Firebase Realtime Database** | `src/firebase/config.ts`<br>`src/firebase/databaseService.ts` | Khởi tạo kết nối DB, CRUD `/products`, thanh toán atomic PATCH (`/products` + `/transactions`), phân trang `/logs` (`shallow=true`), `/environment`, `/serverConfig` |
+| **3. MQTT Client trên App** | `src/mqtt/mqttService.ts` | Kết nối WebSocket tới broker (`paho-mqtt`), tự lấy IP từ `/serverConfig`, gửi lệnh `OPEN`, `CLOSE`, `ALERT`, `SYNC`, `PAID\|<tên>\|<giá>` |
+| **4. MQTT Broker nội bộ (PC)** | `backend/broker.js` | Server Aedes + RBAC (`ADMIN`/`DEVICE`/`GUEST`): TCP port 1883 (ESP32 / MQTTX), WebSocket port 8000 (App), tự cập nhật IPv4 LAN lên Firebase |
+| **5. Code IoT (ESP32)** | `code_esp32/cuahangthongminh.ino`<br>`platformio.ini` | Chế độ Thường mở (`100°`): RFID RC522, OLED SSD1306 (`0x3C`/`0x3D`), Servo SG90 (`GPIO 25`), Buzzer (`GPIO 15`), LED Xanh (`GPIO 26`, 4s), LED Đỏ (`GPIO 27`, 3s), DHT22 (`GPIO 13`); Core 0 chạy Firebase HTTPS nền, Core 1 xử lý RFID/MQTT/OLED/Servo |
 | **6. Tài liệu & Hướng dẫn** | `docs/` | Toàn bộ tài liệu hướng dẫn, phiếu chấm, file docx/txt |
 | **7. Cấu hình & Build Expo** | `package.json`<br>`app.json`<br>`metro.config.js` | Phiên bản SDK (hiện tại: Expo SDK 58, React 19.3.0, React Native 0.88.1), script chạy, cấu hình metro |
 
 ---
 
 ## 2. Kiến trúc tổng quan
-- **Mobile App**: React Native + Expo (SDK 58), TypeScript.
+- **Mobile App**: React Native + Expo (SDK 58), TypeScript. Tìm kiếm mềm + gợi ý tách riêng 2 tab, vuốt tắt banner chip mới, đánh dấu đã đọc/đọc tất cả log an ninh, doanh thu tách biệt `/transactions`.
 - **Backend / Realtime**: Firebase Realtime Database + MQTT Broker nội bộ (Aedes).
-- **Phần cứng**: ESP32 quẹt thẻ RFID -> check trạng thái thanh toán -> điều khiển servo barrier & OLED/còi -> gửi dữ liệu lên Firebase & MQTT.
+- **Phần cứng (ESP32 Dual-Core)**:
+  - **Core 1 (`loop`):** Đọc RFID RC522 (tra cứu RAM cache `< 1ms`, cooldown `500ms`), điều khiển Servo SG90 (mặc định mở `100°`, đóng `0°` khi chưa trả tiền), còi Buzzer 2s (`Ticker`), LED Xanh 4s (`GPIO 26`), LED Đỏ 3s (`GPIO 27`), OLED (`400kHz`, timeout `50ms`), DHT22 (`4s`), MQTT (`WiFi.setSleep(false)`).
+  - **Core 0 (`firebaseWorkerTask`):** Xử lý toàn bộ HTTPS Firebase (đồng bộ `/products.json`, đẩy `/logs.json`, `/environment.json`, fallback `/serverConfig.json`) bằng TLS Keep-Alive (`1500ms`) để không block Core 1.
 
 ---
 
@@ -52,7 +54,7 @@ Mỗi dịch vụ đã được cố định cổng riêng trong `package.json`:
 ---
 
 ## 5. Cấu hình & Lệnh PlatformIO cho ESP32 (COM5)
-Dự án đã được tích hợp file `platformio.ini` tại root trỏ thẳng vào `arduino/cuahangthongminh`:
+Dự án đã được tích hợp file `platformio.ini` tại root trỏ thẳng vào `code_esp32/cuahangthongminh.ino`:
 1. **Biên dịch code:**
    ```powershell
    pio run
