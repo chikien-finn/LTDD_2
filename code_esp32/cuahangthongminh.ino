@@ -58,7 +58,7 @@ WiFiClient espClient;
 PubSubClient mqttClient(espClient);
 
 IPAddress mqtt_server_ip;
-bool isMqttServerResolved = false;
+volatile bool isMqttServerResolved = false;
 unsigned long lastMdnsRetry = 0;
 
 // ---------------------- 3. CAU HINH PHAN CUNG ---------------------------
@@ -73,6 +73,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 #define BUZZER_PIN 15
 #define LED_GREEN_PIN 26
+#define LED_RED_PIN 27
 
 #define DHTPIN 13
 #define DHTTYPE DHT22
@@ -94,30 +95,36 @@ float lastDhtTemp = NAN;
 float lastDhtHum = NAN;
 unsigned long lastWifiRetry = 0;
 unsigned long lastMqttRetry = 0;
-const unsigned long DHT_INTERVAL = 2000;
+const unsigned long DHT_INTERVAL = 4000;
 String lastScannedUid = "";
 unsigned long lastScanTime = 0;
 
-// Non-blocking timers (tranh delay lam nghen MQTT/IR)
-unsigned long autoCloseAt = 0;
+// Non-blocking timers (tranh delay lam nghen MQTT/RFID)
 unsigned long oledResetAt = 0;
 unsigned long servoDetachAt = 0;
 unsigned long greenLedOffAt = 0;
+unsigned long redLedOffAt = 0;
 Ticker buzzerOffTicker;
 volatile bool isBuzzerAlerting = false;
+bool isOledReady = false;
 String lastOledSignature = "";
 
 // Giu ket noi TLS Keep-Alive voi Firebase de tra cuu nhanh
 WiFiClientSecure fbClient;
 HTTPClient fbHttps;
 
-// Cache danh sach san pham trong RAM de quet RFID lien tuc < 10ms (khong cho HTTPS moi lan quet)
+// Cache danh sach san pham trong RAM de quet RFID lien tuc < 1ms (Core 0 lo sync nen)
+SemaphoreHandle_t dataMutex = nullptr;
 String cachedProductsJson = "";
 unsigned long lastProductsSyncTime = 0;
-const unsigned long PRODUCTS_SYNC_INTERVAL = 15000;
-bool needProductsSync = false;
+const unsigned long PRODUCTS_SYNC_INTERVAL = 60000;
+volatile bool needProductsSync = false;
+volatile bool needBrokerResolve = false;
+volatile bool hasPendingDht = false;
+float pendingDhtTemp = NAN;
+float pendingDhtHum = NAN;
 
-// Hang doi log quet the (day len Firebase khi ngung quet > 450ms de khong chan the tiep theo)
+// Hang doi log quet the (day len Firebase o Core 0 de Core 1 khong bao gio bi tre)
 struct PendingLog {
   String productName;
   String uid;
@@ -131,13 +138,16 @@ int pendingLogTail = 0;
 int pendingLogCount = 0;
 
 void enqueueLog(String productName, String uid, String status, String message) {
-  if (pendingLogCount >= MAX_PENDING_LOGS) {
-    pendingLogHead = (pendingLogHead + 1) % MAX_PENDING_LOGS;
-    pendingLogCount--;
+  if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    if (pendingLogCount >= MAX_PENDING_LOGS) {
+      pendingLogHead = (pendingLogHead + 1) % MAX_PENDING_LOGS;
+      pendingLogCount--;
+    }
+    pendingLogs[pendingLogTail] = { productName, uid, status, message };
+    pendingLogTail = (pendingLogTail + 1) % MAX_PENDING_LOGS;
+    pendingLogCount++;
+    xSemaphoreGive(dataMutex);
   }
-  pendingLogs[pendingLogTail] = { productName, uid, status, message };
-  pendingLogTail = (pendingLogTail + 1) % MAX_PENDING_LOGS;
-  pendingLogCount++;
 }
 
 void stopBuzzerCallback() {
@@ -149,6 +159,8 @@ void startBuzzerAlertNonBlocking() {
   isBuzzerAlerting = true;
   greenLedOffAt = 0;
   digitalWrite(LED_GREEN_PIN, LOW); // Tat ngay den xanh neu dang bao dong
+  digitalWrite(LED_RED_PIN, HIGH);  // Bat den do bao dong mat do trong 3 giay
+  redLedOffAt = millis() + 3000;
   digitalWrite(BUZZER_PIN, HIGH);
   buzzerOffTicker.detach();
   buzzerOffTicker.once_ms(2000, stopBuzzerCallback); // Ngat coi dung 2 giay bang Timer he thong
@@ -171,12 +183,11 @@ void sendDhtToFirebase(float temp, float hum);
 void sendDhtToMqtt(float temp, float hum);
 void sendRfidToMqtt(String uid, String prodName, String status, String note);
 void sendLogToFirebase(String productName, String uid, String status, String message);
-void updateGateStatus(String status, String msg, String uid);
 void connectToWiFi();
-bool resolveMqttServer();
+bool resolveMqttServer(bool allowFirebaseHttp = true);
 void connectMQTT();
+void firebaseWorkerTask(void* pvParameters);
 void mqttCallback(char* topic, byte* payload, unsigned int length);
-void rotateServoSmooth(int targetAngle);
 void openBarrierGate();
 void closeBarrierGate();
 
@@ -195,52 +206,27 @@ void setup() {
   Serial.println("  Ket noi MQTTX + Firebase + Barrier Gate         ");
   Serial.println("==================================================");
 
-  // Cấu hình TLS Keep-Alive cho Firebase (tái sử dụng kết nối SSL, giảm thời gian tra cứu)
-  fbClient.setInsecure();
-  fbClient.setTimeout(4000);
-  fbHttps.setReuse(true);
-  fbHttps.setTimeout(4000);
+  dataMutex = xSemaphoreCreateMutex();
 
-  // 1. Buzzer & LED Xanh (chop sang 300ms luc khoi dong de test phan cung LED)
+  // Cấu hình TLS Keep-Alive cho Firebase (chi chay tren Core 0 sau setup)
+  fbClient.setInsecure();
+  fbClient.setTimeout(1500);
+  fbHttps.setReuse(true);
+  fbHttps.setTimeout(1500);
+
+  // 1. Buzzer, LED Xanh & LED Do (chop sang 300ms luc khoi dong de test phan cung LED)
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
   pinMode(LED_GREEN_PIN, OUTPUT);
+  pinMode(LED_RED_PIN, OUTPUT);
   digitalWrite(LED_GREEN_PIN, HIGH);
+  digitalWrite(LED_RED_PIN, HIGH);
   delay(300);
   digitalWrite(LED_GREEN_PIN, LOW);
-  Serial.println("[TEST 1/6] Buzzer (GPIO 15) & LED Xanh (GPIO 26): OK");
+  digitalWrite(LED_RED_PIN, LOW);
+  Serial.println("[TEST 1/6] Buzzer (GPIO 15), LED Xanh (GPIO 26), LED Do (GPIO 27): OK");
 
-  // 2. OLED
-  Wire.begin(21, 22);
-  delay(100);
-  if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
-    display.clearDisplay();
-    display.setTextColor(WHITE);
-    showOledBoot();
-    Serial.println("[TEST 2/6] OLED: OK (0x3C)");
-  } else {
-    Serial.println("[TEST 2/6] OLED: LOI! Khong tim thay man hinh I2C (0x3C) -> Kiem tra day SDA(21), SCL(22), VCC, GND!");
-  }
-
-  // 3. RFID
-  SPI.begin(18, 19, 23, 5);
-  rfc.PCD_Init();
-  rfc.PCD_AntennaOn();
-  rfc.PCD_SetAntennaGain(rfc.RxGain_max);
-  byte v = rfc.PCD_ReadRegister(rfc.VersionReg);
-  byte tx = rfc.PCD_ReadRegister(rfc.TxControlReg);
-  if (v == 0x00 || v == 0xFF) {
-    Serial.println("[TEST 3/6] RFID RC522: LOI! KHONG TIM THAY CHIP (0x00 / 0xFF)!");
-    Serial.println("         -> Kiem tra: Day MISO (19), MOSI (23), SCK (18), SDA (5), RST (4) hoac nguon 3.3V!");
-  } else {
-    Serial.printf("[TEST 3/6] RFID RC522: OK! Chip Version: 0x%02X | TxControl: 0x%02X (San sang doc the)\n", v, tx);
-  }
-
-  // 4. DHT
-  dht.begin();
-  Serial.println("[TEST 4/6] DHT22: OK (GPIO 13)");
-
-  // 5. Servo SG90 (Barrier Gate - Che do thuong mo 100 do)
+  // 2. Servo SG90 (Chay TRUOC OLED de tranh xung dong servo lam tut ap/tat IC man hinh OLED)
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
   ESP32PWM::allocateTimer(3);
@@ -249,42 +235,71 @@ void setup() {
   gateServo.write(SERVO_OPEN_ANGLE);
   currentServoPos = SERVO_OPEN_ANGLE;
   isGateOpen = true;
-  delay(200);
+  delay(250);
   gateServo.detach(); // Ngat xung giu ngay de chong sut nguon gay Brownout!
-  Serial.println("[TEST 5/6] Servo Barrier: SAN SANG - THUONG MO 100 DO (GPIO 25)");
+  Serial.println("[TEST 2/6] Servo Barrier: SAN SANG - THUONG MO 100 DO (GPIO 25)");
 
-  // 6. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS gan sau khi ket noi WiFi)
+  // 3. OLED (Khoi tao SAU servo de nguon on dinh, Fast I2C 400kHz, timeout 50ms chong treo)
+  Wire.begin(21, 22);
+  Wire.setClock(400000);
+  Wire.setTimeOut(50);
+  delay(80);
+  byte oledAddr = 0;
+  for (byte addr : { (byte)0x3C, (byte)0x3D }) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      oledAddr = addr;
+      break;
+    }
+  }
+  if (oledAddr != 0 && display.begin(SSD1306_SWITCHCAPVCC, oledAddr)) {
+    isOledReady = true;
+    display.clearDisplay();
+    display.setTextColor(WHITE);
+    showOledBoot();
+    Serial.printf("[TEST 3/6] OLED: OK (0x%02X)\n", oledAddr);
+  } else {
+    isOledReady = false;
+    Serial.println("[TEST 3/6] OLED: KHONG KET NOI (0x3C/0x3D) -> Kiem tra day SDA(21), SCL(22), VCC, GND!");
+  }
+
+  // 4. RFID
+  SPI.begin(18, 19, 23, 5);
+  rfc.PCD_Init();
+  rfc.PCD_AntennaOn();
+  rfc.PCD_SetAntennaGain(rfc.RxGain_max);
+  byte v = rfc.PCD_ReadRegister(rfc.VersionReg);
+  byte tx = rfc.PCD_ReadRegister(rfc.TxControlReg);
+  if (v == 0x00 || v == 0xFF) {
+    Serial.println("[TEST 4/6] RFID RC522: LOI! KHONG TIM THAY CHIP (0x00 / 0xFF)!");
+    Serial.println("         -> Kiem tra: Day MISO (19), MOSI (23), SCK (18), SDA (5), RST (4) hoac nguon 3.3V!");
+  } else {
+    Serial.printf("[TEST 4/6] RFID RC522: OK! Chip Version: 0x%02X | TxControl: 0x%02X (San sang doc the)\n", v, tx);
+  }
+
+  // 5. DHT
+  dht.begin();
+  Serial.println("[TEST 5/6] DHT22: OK (GPIO 13)");
+
+  // 6. Cấu hình MQTT cho MQTTX (server IP se duoc mDNS/Firebase gan sau khi ket noi WiFi)
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(512);
+  mqttClient.setKeepAlive(60);
 
-  // 8. Kết nối WiFi & Khoi dong mDNS de do tim IP Broker
+  // 7. Kết nối WiFi, tim IP Broker va tai cache ban dau
   connectToWiFi();
 
-  delay(1500);
+  delay(500);
   showOledDefault();
+
+  // Chay toan bo Firebase HTTPS (sync cache, log, environment) o Core 0 de Core 1 khong bao gio bi dung
+  xTaskCreatePinnedToCore(firebaseWorkerTask, "FirebaseTask", 8192, NULL, 1, NULL, 0);
   Serial.println("\n>>> HE THONG SAN SANG! DANG CHO QUET THE / LENH TU MQTTX <<<\n");
 }
 
 // ==============================================================================
 // DIEU KHIEN SERVO SG90
 // ==============================================================================
-void rotateServoSmooth(int targetAngle) {
-  if (targetAngle == currentServoPos) return;
-  
-  if (targetAngle > currentServoPos) {
-    for (int pos = currentServoPos; pos <= targetAngle; pos += 2) {
-      gateServo.write(pos);
-      delay(15);
-    }
-  } else {
-    for (int pos = currentServoPos; pos >= targetAngle; pos -= 2) {
-      gateServo.write(pos);
-      delay(15);
-    }
-  }
-  currentServoPos = targetAngle;
-}
-
 void openBarrierGate() {
   Serial.printf("[SERVO] Mo cong barrier (%d do)\n", SERVO_OPEN_ANGLE);
   if (!gateServo.attached()) {
@@ -328,18 +343,18 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   if (String(topic) == topic_command) {
     if (message.equalsIgnoreCase("OPEN")) {
       Serial.println("[MQTT / APP] -> Lenh tu App: MO CONG BARRIER (Mo mai, tat bao dong)");
-      autoCloseAt = 0;
       oledResetAt = 0;
       isGateLocked = false;
       buzzerOffTicker.detach();
       digitalWrite(BUZZER_PIN, LOW);
+      redLedOffAt = 0;
+      digitalWrite(LED_RED_PIN, LOW);
       isBuzzerAlerting = false;
       openBarrierGate();
       showOledDefault();
       soundBuzzerPass();
     } else if (message.equalsIgnoreCase("CLOSE")) {
       Serial.println("[MQTT / APP] -> Lenh tu App: DONG CONG BARRIER");
-      autoCloseAt = 0;
       oledResetAt = 0;
       closeBarrierGate();
       showOledDefault();
@@ -348,7 +363,6 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       if (millis() - lastAlertCmd < 800) return; // Chong bam nhanh don lenh
       lastAlertCmd = millis();
       Serial.println("[MQTT / APP] -> Test vi pham tu App: DONG CONG & HU COI!");
-      autoCloseAt = 0;
       oledResetAt = 0;
       isGateLocked = true;
       closeBarrierGate();
@@ -358,19 +372,20 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       Serial.println("[MQTT / APP] -> Nhan lenh SYNC: Dong bo lai danh sach san pham!");
       needProductsSync = true;
     } else if (message.startsWith("PAID|")) {
-      if (isBuzzerAlerting || isGateLocked) {
-        Serial.println("[MQTT / APP] -> Nhan PAID nhung he thong dang bao dong, giu nguyen man hinh canh bao.");
-      } else {
-        int secondSep = message.indexOf('|', 5);
-        String prodName = (secondSep > 5) ? message.substring(5, secondSep) : message.substring(5);
-        String priceStr = (secondSep > 5) ? message.substring(secondSep + 1) : "";
-        prodName.trim();
-        priceStr.trim();
-        Serial.printf("[MQTT / APP] -> Thanh toan thanh cong: %s - %s\n", prodName.c_str(), priceStr.c_str());
-        showOledPaidSuccess(prodName, priceStr);
-        oledResetAt = millis() + 4000;
+      int secondSep = message.indexOf('|', 5);
+      String prodName = (secondSep > 5) ? message.substring(5, secondSep) : message.substring(5);
+      String priceStr = (secondSep > 5) ? message.substring(secondSep + 1) : "";
+      prodName.trim();
+      priceStr.trim();
+      Serial.printf("[MQTT / APP] -> Thanh toan thanh cong: %s - %s\n", prodName.c_str(), priceStr.c_str());
+
+      if (!isBuzzerAlerting) {
         digitalWrite(LED_GREEN_PIN, HIGH);
         greenLedOffAt = millis() + 4000;
+      }
+      if (!isBuzzerAlerting && !isGateLocked) {
+        showOledPaidSuccess(prodName, priceStr);
+        oledResetAt = millis() + 4000;
       }
     }
   }
@@ -379,16 +394,21 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 // ==============================================================================
 // DÒ TÌM IP MÁY TÍNH CHẠY BROKER QUA mDNS + FALLBACK FIREBASE /serverConfig.json
 // ==============================================================================
-bool resolveMqttServer() {
+bool resolveMqttServer(bool allowFirebaseHttp) {
   Serial.printf("[mDNS] Dang do tim IP may tinh '%s' trong mang LAN...\n", pc_hostname);
   
-  IPAddress resolvedIP = MDNS.queryHost(pc_hostname, 800);
+  IPAddress resolvedIP = MDNS.queryHost(pc_hostname, 600);
   if (resolvedIP != IPAddress(0, 0, 0, 0) && resolvedIP.toString() != "0.0.0.0") {
     mqtt_server_ip = resolvedIP;
     isMqttServerResolved = true;
     mqttClient.setServer(mqtt_server_ip, mqtt_port);
     Serial.printf(" >>> [mDNS] DA TIM THAY MAY TINH! IP: %s\n", mqtt_server_ip.toString().c_str());
     return true;
+  }
+
+  if (!allowFirebaseHttp) {
+    needBrokerResolve = true;
+    return false;
   }
 
   // Fallback: Lay IP Broker tu Firebase /serverConfig.json (giong Mobile App) khi router/Windows chan mDNS
@@ -424,11 +444,11 @@ bool resolveMqttServer() {
 void connectMQTT() {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  // Neu chua phan giai duoc IP may tinh qua mDNS, thu lai sau moi 5 giay
+  // Neu chua phan giai duoc IP may tinh, thu mDNS nhanh hoac nho Core 0 lay tu Firebase
   if (!isMqttServerResolved) {
     if (millis() - lastMdnsRetry > 5000) {
       lastMdnsRetry = millis();
-      resolveMqttServer();
+      resolveMqttServer(false);
     }
     if (!isMqttServerResolved) return;
   }
@@ -457,6 +477,7 @@ void connectMQTT() {
 void connectToWiFi() {
   Serial.printf("[WIFI] Dang ket noi: %s\n", ssid);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false); // Tat che do ngu WiFi Modem Sleep de MQTT/App phan hoi tuc thi (< 5ms)
   WiFi.begin(ssid, password);
 
   int retry = 0;
@@ -480,22 +501,16 @@ void connectToWiFi() {
     // 2. Dong bo gio NTP Viet Nam (GMT+7)
     configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com");
 
-    // 3. Do tim IP may tinh qua mDNS voi co che retry
-    int mdnsRetry = 0;
-    while (!resolveMqttServer() && mdnsRetry < 5) {
-      mdnsRetry++;
-      Serial.printf("[mDNS] Thu lai lan %d/5 sau 1 giay...\n", mdnsRetry);
-      delay(1000);
+    // 3. Do tim IP may tinh (chi thu 1 lan nhanh qua mDNS/Firebase luc khoi dong)
+    if (!resolveMqttServer(true)) {
+      Serial.println("[mDNS] Canh bao: Chua tim thay IP may tinh, he thong se tu retry trong nen.");
     }
 
     if (isMqttServerResolved) {
       connectMQTT();
-    } else {
-      Serial.println("[mDNS] Canh bao: Chua tim thay IP may tinh, he thong se tu retry trong nen.");
     }
 
     soundBuzzerPass();
-    updateGateStatus("ONLINE", "Cong an ninh san sang", "");
     refreshProductsCache();
   } else {
     Serial.println("\n >>> WIFI: CHUA KET NOI DUOC! Kiem tra lai ten/mat khau.");
@@ -505,7 +520,7 @@ void connectToWiFi() {
 // Lay thoi gian thuc he thong (Gio:Phut:Giay Ngay/Thang/Nam)
 String getFormattedTime() {
   struct tm timeinfo;
-  if (!getLocalTime(&timeinfo, 500)) {
+  if (!getLocalTime(&timeinfo, 0)) {
     return String(millis() / 1000) + "s";
   }
   char buffer[30];
@@ -524,10 +539,6 @@ void loop() {
       gateServo.detach();
     }
   }
-  if (autoCloseAt != 0 && millis() >= autoCloseAt) {
-    autoCloseAt = 0;
-    closeBarrierGate();
-  }
   if (oledResetAt != 0 && millis() >= oledResetAt) {
     oledResetAt = 0;
     showOledDefault();
@@ -535,6 +546,10 @@ void loop() {
   if (greenLedOffAt != 0 && millis() >= greenLedOffAt) {
     greenLedOffAt = 0;
     digitalWrite(LED_GREEN_PIN, LOW);
+  }
+  if (redLedOffAt != 0 && millis() >= redLedOffAt) {
+    redLedOffAt = 0;
+    digitalWrite(LED_RED_PIN, LOW);
   }
 
   // Tu dong noi lai WiFi neu mat ket noi
@@ -577,10 +592,11 @@ void loop() {
         showOledDefault(); // Chi ve lai khi nhiet do/do am thay doi (chong nhap nhay)
       }
       if (WiFi.status() == WL_CONNECTED) {
-        // 1. Ban ngay len MQTT (sieu nhanh, 1ms, App nhan realtime moi 2 giay)
+        mqttClient.loop();
+        // 1. Ban ngay len MQTT (sieu nhanh, 1ms, App nhan realtime)
         sendDhtToMqtt(t, h);
 
-        // 2. Cap nhat len Firebase (khi co thay doi lon hoac moi 30s de khong chiem ket noi cua RFID)
+        // 2. Day sang Core 0 de cap nhat len Firebase (khong bao gio chan loop() o Core 1)
         static float lastFirebaseTemp = -999.0;
         static float lastFirebaseHum = -999.0;
         static unsigned long lastFirebaseDhtTime = 0;
@@ -588,24 +604,18 @@ void loop() {
           lastFirebaseTemp = t;
           lastFirebaseHum = h;
           lastFirebaseDhtTime = millis();
-          sendDhtToFirebase(t, h);
+          if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            pendingDhtTemp = t;
+            pendingDhtHum = h;
+            hasPendingDht = true;
+            xSemaphoreGive(dataMutex);
+          }
         }
       }
     }
   }
 
-  // Dong bo cache san pham & day log nen (chi chay khi ngung quet the > 450ms de khong chan quet lien tuc)
-  if (WiFi.status() == WL_CONNECTED && (millis() - lastScanTime > 450 || lastScanTime == 0)) {
-    if (needProductsSync || millis() - lastProductsSyncTime > PRODUCTS_SYNC_INTERVAL) {
-      needProductsSync = false;
-      refreshProductsCache();
-    } else if (pendingLogCount > 0) {
-      PendingLog logItem = pendingLogs[pendingLogHead];
-      pendingLogHead = (pendingLogHead + 1) % MAX_PENDING_LOGS;
-      pendingLogCount--;
-      sendLogToFirebase(logItem.productName, logItem.uid, logItem.status, logItem.message);
-    }
-  }
+  // Core 1 khong bao gio goi HTTPS Firebase nua (da co Core 0 Task xu ly ngam)
 
   // Tu kiem tra & hoi phuc module RFID RC522 moi 10s neu bi sut ap/tat ang-ten SPI
   static unsigned long lastRfidHealthCheck = 0;
@@ -632,8 +642,8 @@ void loop() {
   }
   uidStr.toUpperCase();
 
-  // Chong trung lap cung 1 the (1 giay). The khac UID quet duoc ngay lap tuc!
-  if (uidStr == lastScannedUid && (millis() - lastScanTime < 1000)) {
+  // Chong trung lap cung 1 the (500ms -> cho phep quet nhanh lien tuc, trom ra lien tuc se hu coi lien tuc)
+  if (uidStr == lastScannedUid && (millis() - lastScanTime < 500)) {
     rfc.PICC_HaltA();
     rfc.PCD_StopCrypto1();
     return;
@@ -658,9 +668,15 @@ bool refreshProductsCache() {
   fbHttps.begin(fbClient, String(FIREBASE_HOST) + "/products.json");
   int httpCode = fbHttps.GET();
   if (httpCode == HTTP_CODE_OK) {
-    cachedProductsJson = fbHttps.getString();
+    String payload = fbHttps.getString();
     fbHttps.end();
-    Serial.printf("[CACHE] Dong bo %d bytes san pham tu Firebase\n", cachedProductsJson.length());
+    if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      cachedProductsJson = payload;
+      xSemaphoreGive(dataMutex);
+    } else {
+      cachedProductsJson = payload;
+    }
+    Serial.printf("[CACHE] Dong bo %d bytes san pham tu Firebase\n", payload.length());
     return true;
   }
   Serial.printf("[CACHE] Loi tai san pham Firebase (HTTP %d)\n", httpCode);
@@ -669,23 +685,91 @@ bool refreshProductsCache() {
 }
 
 // ==============================================================================
+// BACKGROUND TASK (CORE 0): TOAN BO HTTPS FIREBASE CHAY NGAM KHONG CHAN LOOP()
+// ==============================================================================
+void firebaseWorkerTask(void* pvParameters) {
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      vTaskDelay(pdMS_TO_TICKS(300));
+      continue;
+    }
+
+    if (needBrokerResolve) {
+      needBrokerResolve = false;
+      fbHttps.begin(fbClient, String(FIREBASE_HOST) + "/serverConfig.json");
+      int httpCode = fbHttps.GET();
+      if (httpCode == HTTP_CODE_OK) {
+        String payload = fbHttps.getString();
+        fbHttps.end();
+        StaticJsonDocument<256> doc;
+        IPAddress resolvedIP;
+        if (!deserializeJson(doc, payload)) {
+          String hostStr = doc["brokerHost"].as<String>();
+          hostStr.trim();
+          if (hostStr.length() > 0 && resolvedIP.fromString(hostStr)) {
+            mqtt_server_ip = resolvedIP;
+            mqttClient.setServer(mqtt_server_ip, mqtt_port);
+            isMqttServerResolved = true;
+            Serial.printf(" >>> [CORE0 FIREBASE] IP BROKER: %s\n", mqtt_server_ip.toString().c_str());
+          }
+        }
+      } else {
+        fbHttps.end();
+      }
+    } else if (needProductsSync || (millis() - lastProductsSyncTime > PRODUCTS_SYNC_INTERVAL)) {
+      needProductsSync = false;
+      refreshProductsCache();
+    } else if (pendingLogCount > 0) {
+      PendingLog logItem;
+      bool hasItem = false;
+      if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        if (pendingLogCount > 0) {
+          logItem = pendingLogs[pendingLogHead];
+          pendingLogHead = (pendingLogHead + 1) % MAX_PENDING_LOGS;
+          pendingLogCount--;
+          hasItem = true;
+        }
+        xSemaphoreGive(dataMutex);
+      }
+      if (hasItem) {
+        sendLogToFirebase(logItem.productName, logItem.uid, logItem.status, logItem.message);
+      }
+    } else if (hasPendingDht) {
+      float t = 0, h = 0;
+      if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        t = pendingDhtTemp;
+        h = pendingDhtHum;
+        hasPendingDht = false;
+        xSemaphoreGive(dataMutex);
+      }
+      sendDhtToFirebase(t, h);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// ==============================================================================
 // XU LY QUET THE
 // ==============================================================================
 void handleCardScanned(String uid) {
-  // Uu tien tra cuu trong RAM cache ke ca khi mat ket noi Wi-Fi
-  if (cachedProductsJson.length() == 0) {
-    if (WiFi.status() != WL_CONNECTED) {
-      Serial.println(" -> [LOI] Mat WiFi va chua co cache DB!");
-      return;
-    }
-    if (!refreshProductsCache()) {
-      Serial.println(" -> [LOI] Khong tai duoc DB tu Firebase!");
-      return;
-    }
+  String localCache = "";
+  if (dataMutex && xSemaphoreTake(dataMutex, pdMS_TO_TICKS(30)) == pdTRUE) {
+    localCache = cachedProductsJson;
+    xSemaphoreGive(dataMutex);
+  } else {
+    localCache = cachedProductsJson;
+  }
+
+  // Neu chua co cache trong RAM, kich hoat Core 0 tai ngay va bo qua lan nay de khong treo loop
+  if (localCache.length() == 0) {
+    Serial.println(" -> [CACHE] Chua co du lieu san pham trong RAM, dang tai ngam...");
+    needProductsSync = true;
+    return;
   }
 
   DynamicJsonDocument doc(8192);
-  DeserializationError jsonErr = deserializeJson(doc, cachedProductsJson);
+  DeserializationError jsonErr = deserializeJson(doc, localCache);
   if (jsonErr) {
     Serial.println(" -> Loi parse JSON cache: " + String(jsonErr.c_str()));
     return;
@@ -710,17 +794,15 @@ void handleCardScanned(String uid) {
         // Che do thuong mo: Da thanh toan -> giu im lang, giu nguyen man hinh OLED & trang thai cong
         Serial.println(" -> [DA THANH TOAN] Giu im lang, giu nguyen trang thai cong & OLED.");
       } else {
-        // CHUA THANH TOAN -> DONG SAP CONG (0 do), HU COI BAO DONG, GIU CUNG OLED CANH BAO
+        // CHUA THANH TOAN -> BAT COI + DEN DO + DONG CONG NGAY LAP TUC (0ms), ROI MOI GUI MQTT & OLED!
         Serial.println(" -> CANH BAO: CHUA THANH TOAN! DONG SAP CONG & HU COI!");
-        autoCloseAt = 0;
         oledResetAt = 0; // Giu cung man hinh bao dong cho toi khi nhan lenh OPEN
-        closeBarrierGate();
         isGateLocked = true;
+        startBuzzerAlertNonBlocking();
+        closeBarrierGate();
         sendRfidToMqtt(uid, prodName, "ALERT", "CANH BAO: CHUA THANH TOAN! KHOA CONG");
 
         showOledAlarm();
-        startBuzzerAlertNonBlocking();
-
         enqueueLog(prodName, uid, "ALERT", "CANH BAO: CHUA THANH TOAN! DA KHOA CONG");
       }
       break;
@@ -790,22 +872,6 @@ void sendLogToFirebase(String productName, String uid, String status, String mes
   fbHttps.end();
 }
 
-void updateGateStatus(String status, String msg, String uid) {
-  fbHttps.begin(fbClient, String(FIREBASE_HOST) + "/gate.json");
-  fbHttps.addHeader("Content-Type", "application/json");
-
-  StaticJsonDocument<256> doc;
-  doc["status"] = status;
-  doc["lastMessage"] = msg;
-  doc["lastScannedUid"] = uid;
-  doc["lastScannedStatus"] = (msg.indexOf("BAO DONG") >= 0) ? "ALERT" : (msg.indexOf("chua dang ky") >= 0 ? "IDLE" : "PASS");
-
-  String requestBody;
-  serializeJson(doc, requestBody);
-  fbHttps.PATCH(requestBody);
-  fbHttps.end();
-}
-
 void sendDhtToFirebase(float temp, float hum) {
   fbHttps.begin(fbClient, String(FIREBASE_HOST) + "/environment.json");
   fbHttps.addHeader("Content-Type", "application/json");
@@ -825,7 +891,13 @@ void sendDhtToFirebase(float temp, float hum) {
 // OLED (HUONG VE KHACH HANG - CHONG NHAP NHAY)
 // ==============================================================================
 void renderOledScreen(String top, String mid, String bot, String signature) {
+  if (!isOledReady) return;
   if (signature == lastOledSignature) return;
+  Wire.beginTransmission(0x3C);
+  if (Wire.endTransmission() != 0) {
+    isOledReady = false;
+    return;
+  }
   lastOledSignature = signature;
 
   display.clearDisplay();
@@ -844,6 +916,7 @@ void renderOledScreen(String top, String mid, String bot, String signature) {
   display.setCursor(0, 52);
   display.println(bot);
 
+  display.ssd1306_command(SSD1306_DISPLAYON);
   display.display();
 }
 
