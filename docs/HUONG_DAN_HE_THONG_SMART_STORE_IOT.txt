@@ -1,195 +1,188 @@
 ================================================================================
           DU AN: HE THONG CUA HANG THONG MINH & CONG AN NINH IOT
-    (ESP32 + RFID RC522 + SERVO BARRIER + FIREBASE + REACT NATIVE APP)
+    (ESP32 + RFID RC522 + SERVO BARRIER + MQTT + FIREBASE + REACT NATIVE)
 ================================================================================
 
 TÀI LIỆU HƯỚNG DẪN TRIỂN KHAI, ĐẤU NỐI VÀ VẬN HÀNH TỪ A ĐẾN Z
-Dành cho: Báo cáo đồ án môn học / Thuyết trình đề tài Di Động & IoT
+(Cập nhật theo phiên bản: Cổng Thường Mở + LED Xanh + Thanh Toán Atomic)
 
 --------------------------------------------------------------------------------
 MỤC LỤC:
 1. DANH SÁCH LINH KIỆN PHẦN CỨNG
-2. SƠ ĐỒ ĐẤU NỐI DÂY CHI TIẾT (BAO GỒM SERVO SG90)
-3. THIẾT LẬP ARDUINO IDE VÀ NẠP CODE CHO ESP32
-4. THIẾT LẬP FIREBASE REALTIME DATABASE
-5. HƯỚNG DẪN CHẠY ỨNG DỤNG REACT NATIVE TRÊN ĐIỆN THOẠI
-6. HƯỚNG DẪN THÊM CHIP / MÓC KHÓA RFID MỚI (TỰ ĐỘNG BẮT SÓNG)
-7. KỊCH BẢN DEMO THUYẾT TRÌNH VÀ CHẤM ĐIỂM
+2. SƠ ĐỒ ĐẤU NỐI DÂY CHI TIẾT
+3. CÀI ĐẶT VÀ NẠP FIRMWARE ESP32 (PLATFORMIO)
+4. KHỞI CHẠY MQTT BROKER NỘI BỘ & FIREBASE REALTIME DATABASE
+5. HƯỚNG DẪN CHẠY ỨNG DỤNG REACT NATIVE (EXPO)
+6. CÁC TÍNH NĂNG CHÍNH TRÊN APP & MÀN HÌNH OLED
+7. KỊCH BẢN DEMO THUYẾT TRÌNH VÀ KIỂM THỬ
 ================================================================================
 
 
 1. DANH SÁCH LINH KIỆN PHẦN CỨNG
 --------------------------------------------------------------------------------
-- 01 Board ESP32 NodeMCU-32S (Wi-Fi + Bluetooth).
-- 01 Đế mở rộng ESP32 (Expansion Board màu tím, có sẵn hàng chân 3.3V, 5V, GND).
-- 01 Động cơ Servo SG90 (Làm thanh chắn barrier / cửa tự động mở khi thanh toán).
-- 01 Module đọc thẻ RFID RC522 tần số 13.56 MHz (Màu xanh).
+- 01 Board ESP32 Dev Module (Wi-Fi 2.4GHz + Bluetooth).
+- 01 Động cơ Servo SG90 (Thanh chắn barrier cổng an ninh - chế độ Thường mở 100 độ).
+- 01 Module đọc thẻ RFID RC522 tần số 13.56 MHz.
 - Thẻ từ / Móc khóa RFID tần số 13.56 MHz (Mifare Classic 1K / S50).
-  * LƯU Ý SỐNG CÒN: Chỉ dùng loại 13.56 MHz. TUYỆT ĐỐI KHÔNG MUA loại T5577 hoặc EM4100 (tần số 125 KHz) vì RC522 không đọc được.
+  * LƯU Ý: Chỉ dùng loại 13.56 MHz (không dùng thẻ 125 KHz như T5577/EM4100).
 - 01 Màn hình OLED 0.96 inch giao tiếp I2C (SSD1306, 128x64).
 - 01 Còi báo động Buzzer.
-- 01 Cảm biến nhiệt độ & độ ẩm DHT22 (vỏ màu trắng, độ chính xác cao).
-- 01 Cảm biến thu hồng ngoại IR Receiver (VS1838B / HX1838) + 01 Remote hồng ngoại (điều khiển đóng/mở cổng Barrier từ xa).
-- Dây cắm Dupont (Cái - Cái hoặc Đực - Cái).
-- Cáp nạp Micro-USB kết nối máy tính.
+- 01 Đèn LED xanh + 01 điện trở hạn dòng 220-330 Ohm (báo thanh toán thành công).
+- 01 Cảm biến nhiệt độ & độ ẩm DHT22.
+- Dây cắm Dupont và cáp nạp USB kết nối máy tính.
 
 
 2. SƠ ĐỒ ĐẤU NỐI DÂY CHI TIẾT (WIRING DIAGRAM)
 --------------------------------------------------------------------------------
-* LƯU Ý ĐẶC BIỆT: Module RFID RC522 CHỈ ĐƯỢC CẮM NGUỒN 3.3V. Cắm vào chân 5V sẽ làm cháy chip RC522 ngay lập tức!
+* LƯU Ý QUAN TRỌNG:
+  - Module RFID RC522 CHỈ ĐƯỢC CẮM NGUỒN 3.3V (cắm 5V sẽ làm hỏng chip).
+  - KHÔNG dùng GPIO 34, 35, 36, 39 làm chân xuất tín hiệu (vì là chân Input-Only).
 
 A. Module RFID RC522 (Giao tiếp SPI) -> ESP32:
-   + Chân 3.3V  ---> Nối vào chân 3.3V (hoặc 3V3) của ESP32 (TUYỆT ĐỐI KHÔNG CẮM 5V)
-   + Chân RST   ---> Nối vào GPIO 4
-   + Chân GND   ---> Nối vào chân GND
-   + Chân IRQ   ---> BỎ TRỐNG (Không cắm)
-   + Chân MISO  ---> Nối vào GPIO 19
-   + Chân MOSI  ---> Nối vào GPIO 23
-   + Chân SCK   ---> Nối vào GPIO 18
-   + Chân SDA   ---> Nối vào GPIO 5 (SS / CS)
+   + Chân 3.3V  ---> 3.3V (TUYỆT ĐỐI KHÔNG CẮM 5V)
+   + Chân RST   ---> GPIO 4
+   + Chân GND   ---> GND
+   + Chân IRQ   ---> BỎ TRỐNG
+   + Chân MISO  ---> GPIO 19
+   + Chân MOSI  ---> GPIO 23
+   + Chân SCK   ---> GPIO 18
+   + Chân SDA   ---> GPIO 5 (SS / CS)
 
-B. Màn hình OLED 0.96 inch (Giao tiếp I2C) -> ESP32:
-   + Chân GND   ---> Nối vào chân GND
-   + Chân VCC   ---> Nối vào chân 3.3V (hoặc 5V)
-   + Chân SCL   ---> Nối vào GPIO 22 (I2C Clock)
-   + Chân SDA   ---> Nối vào GPIO 21 (I2C Data)
+B. Màn hình OLED 0.96 inch (Giao tiếp I2C, địa chỉ 0x3C) -> ESP32:
+   + Chân GND   ---> GND
+   + Chân VCC   ---> 3.3V (hoặc 5V tùy module)
+   + Chân SCL   ---> GPIO 22
+   + Chân SDA   ---> GPIO 21
 
-C. Động cơ Servo SG90 (Thanh chắn Barrier cổng) -> ESP32:
-   + Dây Nâu (hoặc Đen) ---> Nối vào chân GND
-   + Dây Đỏ              ---> Nối vào chân 5V (hoặc VIN trên đế mở rộng)
-   + Dây Cam (hoặc Vàng) ---> Nối vào GPIO 25 (Tín hiệu điều khiển góc quay)
+C. Động cơ Servo SG90 (Barrier Gate) -> ESP32:
+   + Dây Nâu (GND)  ---> GND
+   + Dây Đỏ (VCC)   ---> 5V / VIN
+   + Dây Cam (SIG)  ---> GPIO 25
 
 D. Còi Báo Động Buzzer -> ESP32:
-   + Chân (+) (hoặc chân I/O) ---> Nối vào GPIO 15
-   + Chân (-) (hoặc chân GND) ---> Nối vào chân GND
+   + Chân (+) ---> GPIO 15
+   + Chân (-) ---> GND
 
-E. Cảm biến Nhiệt ẩm DHT22 -> ESP32:
-   + Chân VCC   ---> Nối vào chân 3.3V (hoặc 5V)
-   + Chân DATA  ---> Nối vào GPIO 13
-   + Chân GND   ---> Nối vào chân GND
+E. Đèn LED Xanh (Báo thanh toán thành công) -> ESP32:
+   + Chân dài (+) ---> Điện trở 220-330 Ohm ---> GPIO 26
+   + Chân ngắn (-) ---> GND
 
-F. Cảm biến Thu Hồng Ngoại IR Receiver (VS1838B / HX1838) -> ESP32:
-   * Cách phân biệt chân: Quay mặt lồi (mắt thu) hướng về phía bạn, nhìn từ TRÁI sang PHẢI (chân 1 - 2 - 3):
-   + Chân 1 (OUT / DATA) ---> Nối vào GPIO 35 (Input-only)
-   + Chân 2 (GND / -)    ---> Nối vào chân GND
-   + Chân 3 (VCC / +)    ---> Nối vào chân 3.3V (hoặc 5V)
-   * LƯU Ý: Code đã tích hợp bộ lọc nhiễu ánh sáng đèn phòng (chỉ nhận tín hiệu remote hợp lệ, chống dội 400ms).
+F. Cảm biến Nhiệt ẩm DHT22 -> ESP32:
+   + Chân VCC  ---> 3.3V (hoặc 5V)
+   + Chân DATA ---> GPIO 13
+   + Chân GND  ---> GND
 
 
-3. THIẾT LẬP ARDUINO IDE VÀ NẠP CODE CHO ESP32
+3. CÀI ĐẶT VÀ NẠP FIRMWARE ESP32 (PLATFORMIO)
 --------------------------------------------------------------------------------
-A. Cài đặt thư viện (Vào Tools -> Manage Libraries... hoặc bấm Ctrl + Shift + I):
-   1. "ESP32Servo" bởi Kevin Harrington (Điều khiển Servo trên ESP32)
-   2. "MFRC522" bởi GithubCommunity
-   3. "Adafruit SSD1306" bởi Adafruit (Bấm "Install All" để cài kèm Adafruit GFX)
-   4. "ArduinoJson" bởi Benoit Blanchon (Khuyên dùng v6.x hoặc v7.x)
-   5. "DHT sensor library" bởi Adafruit (Bấm "Install All")
-   6. "IRremoteESP8266" bởi crankyoldgit (Đọc tín hiệu Remote hồng ngoại trên ESP32)
+A. Các thư viện khai báo trong platformio.ini:
+   - knolleary/PubSubClient @ ^2.8
+   - madhephaestus/ESP32Servo @ ^3.0.6
+   - bblanchon/ArduinoJson @ ^6.21.4
+   - adafruit/Adafruit SSD1306 @ ^2.5.13
+   - adafruit/Adafruit GFX Library @ ^1.11.11
+   - adafruit/DHT sensor library @ ^1.4.6
+   - adafruit/Adafruit Unified Sensor @ ^1.1.14
+   - miguelbalboa/MFRC522 @ ^1.4.11
 
-B. Đường dẫn file code ESP32 trong máy tính của bạn:
-   D:\02_HocTap\nam4_ky1_code\DiDong\App_cua_hang_thong_minh\code_esp32\cuahangthongminh.ino
-   (Hoặc nạp nhanh bằng PlatformIO CLI với lệnh: pio run -t upload)
+B. Cấu hình trước khi nạp (code_esp32/cuahangthongminh.ino):
+   - Cấu hình Wi-Fi 2.4GHz:
+       const char* ssid     = "<TEN_WIFI_2.4GHz>";
+       const char* password = "<MAT_KHAU_WIFI>";
+   - Hostname máy tính chạy MQTT Broker (mDNS):
+       const char* pc_hostname = "<HOSTNAME_PC>";
+     (Nếu router/Windows chặn mDNS, ESP32 tự động fallback lấy IP Broker từ
+      Firebase /serverConfig.json).
 
-C. Cấu hình WiFi và cảm biến trong code trước khi nạp:
-   - Dòng 22 - 23: Điền tên WiFi (chỉ hỗ trợ 2.4GHz) và mật khẩu WiFi:
-       const char* ssid     = "Omgprice";
-       const char* password = "kienpro1";
-   - Dòng 40: Khai báo cảm biến DHT22:
-       #define DHTTYPE DHT22
-
-D. Nạp code:
-   - Vào Tools -> Board -> Chọn "ESP32 Dev Module".
-   - Vào Tools -> Port -> Chọn đúng cổng COM của ESP32 (ví dụ COM5).
-   - Bấm nút Mũi tên sang phải (Upload) để nạp code.
-   - Sau khi nạp xong, mở Serial Monitor chọn tốc độ 115200 baud để theo dõi log chi tiết từng bước.
+C. Lệnh biên dịch & nạp code:
+   - Kiểm tra biên dịch:  pio run
+   - Nạp firmware:       pio run -t upload
+   - Xem log Serial:     pio device monitor -b 115200
 
 
-4. THIẾT LẬP FIREBASE REALTIME DATABASE
+4. KHỞI CHẠY MQTT BROKER NỘI BỘ & FIREBASE REALTIME DATABASE
 --------------------------------------------------------------------------------
-- Dự án Firebase của bạn: cuahangthongminhesp32
-- Đường dẫn cơ sở dữ liệu:
-  https://cuahangthongminhesp32-default-rtdb.asia-southeast1.firebasedatabase.app/
+A. Chạy MQTT Broker (Node.js + Aedes):
+   - Tại thư mục gốc dự án, chạy:
+       npm run broker
+     (hoặc: node backend/broker.js)
+   - Broker mở 2 cổng:
+     + TCP 1883: cho ESP32 và MQTTX.
+     + WebSocket 8000: cho Mobile App.
+   - Tự động cập nhật IP LAN hiện tại lên Firebase (/serverConfig.json).
+   - Lưu ý Windows: Chuyển mạng Wi-Fi đang kết nối từ "Public" sang "Private"
+     để Windows Defender Firewall không chặn cổng 1883 / 8000 / mDNS.
 
-- Cấu trúc dữ liệu trên Firebase:
-  + /products    : Chứa danh sách các món đồ (id, name, price, tagUid, isPaid, icon...)
-  + /gate        : Lưu trạng thái cổng an ninh (status, lastScannedUid, lastMessage...)
-  + /environment : Lưu thông số nhiệt độ & độ ẩm từ DHT22 (temperature, humidity...)
-  + /logs        : Lưu lịch sử từng lượt quét qua cổng (time, status PASS/ALERT, productName...)
-
-- Quy tắc bảo mật (Tab Rules trên Firebase Realtime Database):
-  {
-    "rules": {
-      ".read": true,
-      ".write": true
-    }
-  }
+B. Cấu trúc dữ liệu trên Firebase RTDB:
+   - /products/prod_<id>       : Danh sách sản phẩm gắn chip RFID (tagUid, isPaid...).
+   - /transactions/tx_<id>_<ts>: Lịch sử doanh thu cố định (tách biệt với /products).
+   - /logs/<key>               : Lịch sử quét cổng (tải phân trang 10 dòng/trang).
+   - /environment              : Nhiệt độ, độ ẩm từ DHT22.
+   - /serverConfig             : IP & cổng WebSocket của MQTT Broker.
 
 
-5. HƯỚNG DẪN CHẠY ỨNG DỤNG REACT NATIVE TRÊN ĐIỆN THOẠI
+5. HƯỚNG DẪN CHẠY ỨNG DỤNG REACT NATIVE (EXPO)
 --------------------------------------------------------------------------------
-A. Mở ứng dụng:
-   - Mở Terminal (PowerShell / Command Prompt) tại thư mục:
-     cd D:\02_HocTap\nam4_ky1_code\DiDong\App_cua_hang_thong_minh
-   - Chạy lệnh:
-     npm start
-   - Mở app "Expo Go" trên điện thoại Android hoặc iOS, quét mã QR hiển thị ở Terminal.
-
-B. Bố cục giao diện App:
-   - Banner thông minh tự động bắt sóng khi có chip mới quẹt qua cổng.
-   - Thẻ hiển thị Trạng thái Cổng ESP32 (Trực tuyến/Ngoại tuyến), Nhiệt độ & Độ ẩm kho.
-   - Nút "➕ Thêm Món Đồ / Gán Chip RFID Mới": Đăng ký mặt hàng mới nhanh chóng.
-   - 3 Tab phân tách thông minh:
-     * Tab "🛒 Chưa trả": Hiển thị các món hàng khách đang chọn (chưa thanh toán). Có nút "Thanh toán ngay".
-     * Tab "✅ Đã trả": Hiển thị các món hàng đã thanh toán an toàn. Có nút "Đặt lại: Chưa thanh toán" để test lại kịch bản trộm.
-     * Tab "🛡️ Cổng & Log": Xem chi tiết nhật ký quét thẻ của cổng an ninh theo thời gian thực.
+- Cài đặt dependencies (lần đầu):  npm install
+- Kiểm tra TypeScript:            npx tsc --noEmit
+- Khởi chạy Expo (cùng mạng Wi-Fi hoặc tunnel):
+    npm start
+- Kết nối bằng điện thoại (cùng Wi-Fi với máy tính chạy Broker) qua Expo Go.
 
 
-6. HƯỚNG DẪN THÊM CHIP / MÓC KHÓA RFID MỚI (TỰ ĐỘNG BẮT SÓNG)
+6. CÁC TÍNH NĂNG CHÍNH TRÊN APP & MÀN HÌNH OLED
 --------------------------------------------------------------------------------
-Khi bạn mua thêm các móc khóa RFID 13.56MHz mới về:
+A. Logic Cổng An Ninh (Chế độ Thường Mở - Chế độ B):
+   - Khi khởi động: Servo quay về góc mở 100 độ (isGateOpen = true), LED xanh
+     chớp 300ms để kiểm tra phần cứng.
+   - Quét thẻ ĐÃ THANH TOÁN (isPaid = true): ESP32 giữ im lặng (chỉ in Serial),
+     không tự đóng/mở cổng, không tắt báo động nếu cổng đang bị khóa.
+   - Quét thẻ CHƯA THANH TOÁN (isPaid = false):
+     + Đóng sập cổng (0 độ), khóa an ninh (isGateLocked = true).
+     + Hú còi Buzzer 2 giây (non-blocking Ticker).
+     + Bắn cảnh báo MQTT lên App (hiện Modal báo động trộm) & lưu log Firebase.
+   - Quét thẻ LẠ (chưa đăng ký):
+     + Gửi UID qua MQTT lên App để hiện banner "Phát hiện chip RFID mới"
+       (hỗ trợ bấm đăng ký, bấm nút X hoặc vuốt ngang/vuốt lên để tắt).
+     + Nếu hệ thống đang hú còi báo động thì KHÔNG kêu bíp thẻ lạ để tránh tắt còi.
+   - Mất Wi-Fi: ESP32 vẫn tra cứu sản phẩm trong RAM cache đã đồng bộ trước đó.
 
-- BƯỚC 1: Lấy bút lông ghi số lên móc khóa (ví dụ: Móc #3, Móc #4...) và kẹp lên quần/áo.
-- BƯỚC 2: Cầm chiếc móc mới quẹt vào đầu đọc RC522 của ESP32.
-- BƯỚC 3: Mở điện thoại lên, trên App sẽ TỰ ĐỘNG XUẤT HIỆN một khung thông báo màu xanh:
-  "✨ Phát hiện chip mới vừa quẹt! Mã UID: [A1B2C3D4] -> [⚡ Đăng ký ngay]"
-- BƯỚC 4: Bấm nút "⚡ Đăng ký ngay" -> Bảng nhập hiện lên và ĐÃ ĐIỀN SẴN MÃ UID 100%. Bạn không cần nhớ và không cần gõ mã UID!
-- BƯỚC 5: Gõ tên món đồ (ví dụ: Áo Sơ Mi Nam), nhập giá tiền và bấm "Lưu Lên Hệ Thống".
--> Món đồ lập tức xuất hiện bên tab "🛒 Chưa trả" và sẵn sàng test!
+B. Giao diện màn hình OLED 0.96 inch (hướng khách hàng, chống nhấp nháy):
+   - Khởi động:               SMART STORE / DANG KHOI DONG...
+   - Bình thường (cửa mở):    SMART STORE / XIN CHAO! / <Nhiệt độ>C | <Độ ẩm>%
+   - Báo động trộm:           !!! CANH BAO !!! / CHUA TRA TIEN / Vui long gap NV
+     (Giữ cứng màn hình này cho tới khi nhân viên bấm "Mở cổng" trên App).
+   - Đóng cửa thủ công:       SMART STORE / CUA DANG DONG / Vui long cho...
+   - Thanh toán thành công:   DA THANH TOAN / CAM ON! / <Tên SP> - <Giá> (trong 4s)
+     đồng thời bật sáng Đèn LED Xanh (GPIO 26) trong 4 giây.
+
+C. Quản lý trên Mobile App:
+   - Tab Chưa trả / Đã trả:
+     + Tìm kiếm mềm (không dấu, không phân biệt khoảng trắng, gợi ý theo tab),
+       tách riêng từ khóa tìm kiếm cho mỗi tab.
+     + Thanh toán dùng 1 request PATCH atomic tại gốc RTDB (cập nhật đồng thời
+       /products và /transactions), sau đó gửi MQTT SYNC + PAID|... xuống ESP32.
+     + Nút Đặt lại (Reset) ở tab Đã trả để tái sử dụng chip mà không làm mất
+       doanh thu đã ghi nhận.
+   - Tab Môi trường: hiển thị nhiệt độ, độ ẩm realtime và trạng thái Server/Cloud/ESP32.
+   - Tab An ninh: mở/đóng cổng thủ công, phân trang lịch sử quét, phân biệt thông
+     báo chưa đọc (màu đậm) / đã đọc (màu sáng), badge số đỏ chưa xem, nút "Đọc tất cả".
+   - Tab Doanh thu: tổng doanh thu và lịch sử giao dịch từ /transactions.
 
 
-7. KỊCH BẢN DEMO THUYẾT TRÌNH VÀ CHẤM ĐIỂM
+7. KỊCH BẢN DEMO THUYẾT TRÌNH VÀ KIỂM THỬ
 --------------------------------------------------------------------------------
-KỊCH BẢN 1: BÁO ĐỘNG CHỐNG TRỘM & KHÓA CHẶT CỔNG (Chưa thanh toán)
-1. Trên App, kiểm tra món "Quần Jean" đang nằm ở tab "🛒 Chưa trả" (isPaid = false).
-2. Cầm chiếc Móc khóa xanh mang qua cổng an ninh RC522.
-3. KẾT QUẢ ĐẠT ĐƯỢC:
-   - ESP32 nhận diện đúng tên "Quần Jean Denim Regular".
-   - Màn hình OLED lập tức hiện: "[! CANH BAO !] - CHUA THANH TOAN! - KHOA CONG / ALARM".
-   - Còi Buzzer hú báo động liên tục 5 hồi bíp.
-   - ĐỘNG CƠ SERVO SG90 KHÓA CHẶT Ở 0 ĐỘ (Thanh chắn đóng, kẻ trộm không qua được!).
-   - App điện thoại ghi nhận ngay 1 dòng cảnh báo màu đỏ trong tab "🛡️ Cổng & Log": "🚨 CẢNH BÁO TRỘM".
-
-KỊCH BẢN 2: THANH TOÁN VÀ TỰ ĐỘNG MỞ CỔNG BARRIER (Đã thanh toán)
-1. Khách hàng mở App, bấm nút "💳 Thanh toán ngay" ở món Quần Jean.
-2. Món Quần Jean tự động "bay" sang tab "✅ Đã trả" (isPaid = true).
-3. Cầm chiếc Móc khóa xanh mang qua cổng an ninh RC522 lần nữa.
-4. KẾT QUẢ ĐẠT ĐƯỢC:
-   - ESP32 nhận diện trạng thái ĐÃ THANH TOÁN.
-   - Màn hình OLED hiện thông báo lịch sự: "[DA THANH TOAN] - XIN CAM ON! - MO CONG BARRIER".
-   - Còi Buzzer kêu "bíp" 1 tiếng nhẹ nhàng chào mừng khách.
-   - ĐỘNG CƠ SERVO SG90 TỰ ĐỘNG QUAY 120 ĐỘ (Mở thanh chắn barrier trong 3 giây cho khách đi qua, sau đó tự hạ xuống đóng lại!).
-   - App điện thoại ghi nhận log màu xanh: "✅ QUA CỔNG HỢP LỆ".
-
-KỊCH BẢN 3: GIÁM SÁT MÔI TRƯỜNG KHO THỜI TRANG THÔNG MINH
-- Cảm biến DHT22 liên tục đo nhiệt độ và độ ẩm phòng thử đồ / kho hàng chuẩn xác.
-- Cứ mỗi 2 giây, dữ liệu được ESP32 cập nhật lên App qua MQTT (và đồng bộ Firebase) và hiển thị trực quan lên App và OLED.
-- Giúp bảo quản quần áo không bị ẩm mốc, tăng tính tiện ích cho mô hình Cửa hàng thông minh.
-
-KỊCH BẢN 4: ĐIỀU KHIỂN ĐÓNG / MỞ CỔNG BARRIER BẰNG REMOTE HỒNG NGOẠI
-- Hướng Remote hồng ngoại vào mắt thu IR (GPIO 35) và bấm bất kỳ phím nào trên Remote.
-- Cổng Barrier tự động đảo trạng thái (Đang đóng -> Mở cổng; Đang mở -> Đóng cổng), tự xả khóa an ninh nếu trước đó bị khóa.
-- Còi Buzzer kêu 1 tiếng "bíp" xác nhận, màn hình OLED hiển thị trạng thái "REMOTE DIEU KHIEN: MO/DONG CONG BARRIER".
-
-================================================================================
-CHÚC BẠN BÁO CÁO VÀ THUYẾT TRÌNH ĐỒ ÁN ĐẠT ĐIỂM TỐI ĐA!
+1. Chạy `npm run broker` và `npm start`, cấp nguồn cho ESP32.
+2. Quan sát lúc boot: LED xanh chớp 1 lần, Servo mở 100 độ, OLED hiện
+   "SMART STORE / XIN CHAO! / <Nhiệt độ> | <Độ ẩm>".
+3. Quét chip LẠ -> App hiện banner "Phát hiện chip RFID mới" -> bấm Đăng ký
+   (hoặc vuốt tắt thử).
+4. Quét chip CHƯA THANH TOÁN -> Cổng đóng sập 0 độ, còi hú 2 giây, OLED giữ
+   cứng "CHUA TRA TIEN", App bật cảnh báo trộm & tăng badge đỏ ở tab An ninh.
+5. Bấm Thanh toán trên App -> Doanh thu cộng tiền, OLED hiện "DA THANH TOAN /
+   CAM ON!" và LED xanh sáng 4 giây (nếu cổng đang khóa báo động thì bấm
+   "Mở cổng" ở tab An ninh để mở lại barrier về 100 độ).
+6. Quét lại chip ĐÃ THANH TOÁN -> Cổng giữ nguyên mở, không kêu còi.
+7. Bấm "Đặt lại (Reset)" trên App -> Chip trở về trạng thái chưa thanh toán để
+   tái sử dụng cho sản phẩm khác, doanh thu trước đó vẫn được giữ nguyên.
 ================================================================================

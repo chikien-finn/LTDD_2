@@ -72,6 +72,7 @@ MFRC522 rfc(SS_PIN, RST_PIN);
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 #define BUZZER_PIN 15
+#define LED_GREEN_PIN 26
 
 #define DHTPIN 13
 #define DHTTYPE DHT22
@@ -101,6 +102,7 @@ unsigned long lastScanTime = 0;
 unsigned long autoCloseAt = 0;
 unsigned long oledResetAt = 0;
 unsigned long servoDetachAt = 0;
+unsigned long greenLedOffAt = 0;
 Ticker buzzerOffTicker;
 volatile bool isBuzzerAlerting = false;
 String lastOledSignature = "";
@@ -145,6 +147,8 @@ void stopBuzzerCallback() {
 
 void startBuzzerAlertNonBlocking() {
   isBuzzerAlerting = true;
+  greenLedOffAt = 0;
+  digitalWrite(LED_GREEN_PIN, LOW); // Tat ngay den xanh neu dang bao dong
   digitalWrite(BUZZER_PIN, HIGH);
   buzzerOffTicker.detach();
   buzzerOffTicker.once_ms(2000, stopBuzzerCallback); // Ngat coi dung 2 giay bang Timer he thong
@@ -197,10 +201,14 @@ void setup() {
   fbHttps.setReuse(true);
   fbHttps.setTimeout(4000);
 
-  // 1. Buzzer
+  // 1. Buzzer & LED Xanh (chop sang 300ms luc khoi dong de test phan cung LED)
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
-  Serial.println("[TEST 1/6] Buzzer: OK (GPIO 15)");
+  pinMode(LED_GREEN_PIN, OUTPUT);
+  digitalWrite(LED_GREEN_PIN, HIGH);
+  delay(300);
+  digitalWrite(LED_GREEN_PIN, LOW);
+  Serial.println("[TEST 1/6] Buzzer (GPIO 15) & LED Xanh (GPIO 26): OK");
 
   // 2. OLED
   Wire.begin(21, 22);
@@ -361,6 +369,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         Serial.printf("[MQTT / APP] -> Thanh toan thanh cong: %s - %s\n", prodName.c_str(), priceStr.c_str());
         showOledPaidSuccess(prodName, priceStr);
         oledResetAt = millis() + 4000;
+        digitalWrite(LED_GREEN_PIN, HIGH);
+        greenLedOffAt = millis() + 4000;
       }
     }
   }
@@ -521,6 +531,10 @@ void loop() {
   if (oledResetAt != 0 && millis() >= oledResetAt) {
     oledResetAt = 0;
     showOledDefault();
+  }
+  if (greenLedOffAt != 0 && millis() >= greenLedOffAt) {
+    greenLedOffAt = 0;
+    digitalWrite(LED_GREEN_PIN, LOW);
   }
 
   // Tu dong noi lai WiFi neu mat ket noi
