@@ -107,6 +107,7 @@ unsigned long redLedOffAt = 0;
 Ticker buzzerOffTicker;
 volatile bool isBuzzerAlerting = false;
 bool isOledReady = false;
+byte activeOledAddr = 0x3C;
 String lastOledSignature = "";
 
 // Giu ket noi TLS Keep-Alive voi Firebase de tra cuu nhanh
@@ -254,6 +255,7 @@ void setup() {
   }
   if (oledAddr != 0 && display.begin(SSD1306_SWITCHCAPVCC, oledAddr)) {
     isOledReady = true;
+    activeOledAddr = oledAddr;
     display.clearDisplay();
     display.setTextColor(WHITE);
     showOledBoot();
@@ -382,8 +384,6 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       if (!isBuzzerAlerting) {
         digitalWrite(LED_GREEN_PIN, HIGH);
         greenLedOffAt = millis() + 4000;
-      }
-      if (!isBuzzerAlerting && !isGateLocked) {
         showOledPaidSuccess(prodName, priceStr);
         oledResetAt = millis() + 4000;
       }
@@ -893,9 +893,8 @@ void sendDhtToFirebase(float temp, float hum) {
 void renderOledScreen(String top, String mid, String bot, String signature) {
   if (!isOledReady) return;
   if (signature == lastOledSignature) return;
-  Wire.beginTransmission(0x3C);
+  Wire.beginTransmission(activeOledAddr);
   if (Wire.endTransmission() != 0) {
-    isOledReady = false;
     return;
   }
   lastOledSignature = signature;
@@ -959,7 +958,7 @@ void showOledPaidSuccess(String prodName, String priceStr) {
   if (summary.length() > 21) {
     summary = summary.substring(0, 21);
   }
-  renderOledScreen("DA THANH TOAN", "CAM ON!", summary, "PAID|" + summary);
+  renderOledScreen("DA THANH TOAN", "CAM ON QUY KHACH!", summary, "PAID|" + summary);
 }
 
 // ==============================================================================
