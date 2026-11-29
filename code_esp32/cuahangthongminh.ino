@@ -381,12 +381,21 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       priceStr.trim();
       Serial.printf("[MQTT / APP] -> Thanh toan thanh cong: %s - %s\n", prodName.c_str(), priceStr.c_str());
 
-      if (!isBuzzerAlerting) {
-        digitalWrite(LED_GREEN_PIN, HIGH);
-        greenLedOffAt = millis() + 4000;
-        showOledPaidSuccess(prodName, priceStr);
-        oledResetAt = millis() + 4000;
+      // Neu truoc do dang khoa bao dong thi mo khoa, tat coi/den do va mo lai cong
+      if (isGateLocked || isBuzzerAlerting || !isGateOpen) {
+        isGateLocked = false;
+        buzzerOffTicker.detach();
+        digitalWrite(BUZZER_PIN, LOW);
+        isBuzzerAlerting = false;
+        redLedOffAt = 0;
+        digitalWrite(LED_RED_PIN, LOW);
+        openBarrierGate();
       }
+
+      digitalWrite(LED_GREEN_PIN, HIGH);
+      greenLedOffAt = millis() + 4000;
+      showOledPaidSuccess(prodName, priceStr);
+      oledResetAt = millis() + 4000;
     }
   }
 }
